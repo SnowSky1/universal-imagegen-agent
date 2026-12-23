@@ -122,3 +122,14 @@ def test_extra_body_cannot_replace_request_fields(tmp_path: Path, extra) -> None
     with pytest.raises(RequestError, match="extra_body"):
         client.edit(EditRequest(prompt="A mug", images=(source,), extra_body=extra))
     assert provider.payloads == []
+
+
+@pytest.mark.parametrize("count", [True, 1.5, [1], None])
+def test_invalid_api_counts_are_request_errors(tmp_path: Path, count) -> None:
+    source = tmp_path / "source.png"
+    source.write_bytes(b"source")
+    client = ImageGenClient(settings(tmp_path), provider=FakeProvider())
+    with pytest.raises(RequestError):
+        client.generate(GenerateRequest(prompt="A mug", n=count), dry_run=True)
+    with pytest.raises(RequestError):
+        client.edit(EditRequest(prompt="A mug", images=(source,), n=count), dry_run=True)

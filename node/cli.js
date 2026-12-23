@@ -131,7 +131,9 @@ function parseJsonObject(raw, name) {
 
 function integer(raw, fallback, name) {
   if (raw === undefined) return fallback;
-  const value = Number(raw);
+  const value = typeof raw === "string" && /^[+-]?\d+$/u.test(raw.trim())
+    ? Number(raw)
+    : raw;
   if (!Number.isInteger(value)) {
     throw new RequestError(`${name} must be an integer.`);
   }
@@ -169,7 +171,7 @@ function generateRequest(options, prompt, overrides = {}) {
         : integer(options.outputCompression, undefined, "output_compression")),
     moderation: overrides.moderation || options.moderation,
     extraBody:
-      overrides.extraBody || parseJsonObject(options.extraJson, "--extra-json"),
+      overrides.extraBody ?? parseJsonObject(options.extraJson, "--extra-json"),
     force: overrides.force ?? Boolean(options.force),
   };
 }
@@ -260,7 +262,7 @@ async function readBatch(path) {
       );
     }
     if (typeof job === "string") job = { prompt: job };
-    if (!job || typeof job !== "object" || !String(job.prompt || "").trim()) {
+    if (!job || typeof job.prompt !== "string" || !job.prompt.trim()) {
       throw new RequestError(`Batch line ${index + 1} must contain a prompt.`);
     }
     jobs.push({ ...job, line: index + 1 });
@@ -283,7 +285,10 @@ function slugify(value) {
 }
 
 function jobPromptSpec(job) {
-  const fields = job.fields || {};
+  const fields = job.fields ?? {};
+  if (typeof fields !== "object" || Array.isArray(fields)) {
+    throw new RequestError(`Batch line ${job.line}: fields must be an object.`);
+  }
   const value = (name) => job[name] ?? fields[name];
   let roles = value("input_images") ?? value("input_roles") ?? [];
   if (typeof roles === "string") roles = [roles];
@@ -309,6 +314,37 @@ function jobPromptSpec(job) {
   };
 }
 
+function batchRequest(job, index, options, settings) {
+  for (const name of ["force", "augment"]) {
+    if (job[name] !== undefined && typeof job[name] !== "boolean") {
+      throw new RequestError(`${name} must be a boolean.`);
+    }
+  }
+  if (job.out != null && typeof job.out !== "string") {
+    throw new RequestError("out must be a filename.");
+  }
+  const format = String(
+    job.output_format || job.format || settings.outputFormat,
+  ).toLowerCase();
+  const filename = job.out ||
+    `${String(index + 1).padStart(3, "0")}-${slugify(job.prompt)}.${format}`;
+  return generateRequest(options, job.prompt, {
+    out: resolve(options.outDir, basename(filename)),
+    promptSpec: jobPromptSpec(job),
+    augment: job.augment !== false,
+    model: job.model,
+    n: integer(job.n, 1, "n"),
+    size: job.size,
+    quality: job.quality,
+    background: job.background,
+    outputFormat: format,
+    outputCompression: job.output_compression,
+    moderation: job.moderation,
+    extraBody: job.extra_body ?? {},
+    force: Boolean(options.force || job.force),
+  });
+}
+
 async function runBatch(options, positional) {
   const input = positional[0];
   if (!input) throw new RequestError("batch requires a JSONL input file.");
@@ -325,58 +361,63 @@ async function runBatch(options, positional) {
   }
   const results = Array(jobs.length);
   const failures = [];
+  const pending = [];
+  const outputLines = new Map();
+  const client = new ImageGenClient(settings);
   let cursor = 0;
   let stopped = false;
 
+  function recordFailure(index, error) {
+    failures.push({
+      job: index + 1,
+      line: jobs[index].line,
+      error: error.message,
+      error_type: error.name,
+    });
+    if (options.failFast) stopped = true;
+  }
+
+  // Resolve variants before starting any paid requests, even with --force.
+  for (const [index, job] of jobs.entries()) {
+    let request;
+    let preview;
+    try {
+      request = batchRequest(job, index, options, settings);
+      preview = await client.generate(request, { dryRun: true });
+    } catch (error) {
+      if (!(error instanceof RequestError)) throw error;
+      recordFailure(index, error);
+      if (stopped) break;
+      continue;
+    }
+    for (const output of preview.outputs) {
+      const key = process.platform === "win32" ? output.toLowerCase() : output;
+      if (outputLines.has(key)) {
+        throw new RequestError(
+          `Batch lines ${outputLines.get(key)} and ${job.line} target the same output: ${output}`,
+        );
+      }
+      outputLines.set(key, job.line);
+    }
+    if (options.dryRun) results[index] = preview;
+    else pending.push({ index, request });
+  }
+
   async function worker() {
-    while (!stopped) {
-      const index = cursor++;
-      if (index >= jobs.length) return;
-      const job = jobs[index];
+    while (!stopped && cursor < pending.length) {
+      const { index, request } = pending[cursor++];
       try {
-        const format = String(
-          job.output_format || job.format || settings.outputFormat,
-        );
-        const out = resolve(
-          options.outDir,
-          basename(
-            job.out ||
-              `${String(index + 1).padStart(3, "0")}-${slugify(job.prompt)}.${format}`,
-          ),
-        );
-        const request = generateRequest(options, String(job.prompt), {
-          out,
-          promptSpec: jobPromptSpec(job),
-          augment: job.augment !== false,
-          model: job.model,
-          n: integer(job.n, 1, "n"),
-          size: job.size,
-          quality: job.quality,
-          background: job.background,
-          outputFormat: format,
-          outputCompression: job.output_compression,
-          moderation: job.moderation,
-          extraBody: job.extra_body || {},
-          force: Boolean(options.force || job.force),
-        });
-        results[index] = await new ImageGenClient(settings).generate(request, {
-          dryRun: Boolean(options.dryRun),
-        });
+        results[index] = await client.generate(request);
       } catch (error) {
-        failures.push({
-          job: index + 1,
-          line: job.line,
-          error: error.message,
-          error_type: error.name,
-        });
-        if (options.failFast) stopped = true;
+        recordFailure(index, error);
       }
     }
   }
 
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()),
+    Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()),
   );
+  failures.sort((a, b) => a.job - b.job);
   return {
     status: failures.length
       ? "partial"

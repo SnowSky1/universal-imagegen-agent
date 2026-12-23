@@ -5,7 +5,7 @@ import json
 import re
 import sys
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -276,11 +276,15 @@ def _read_batch_jobs(path: str | Path) -> list[dict[str, Any]]:
             continue
         try:
             job = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except ValueError as exc:
             raise RequestError(f"Invalid JSON on line {line_number}: {exc}") from exc
         if isinstance(job, str):
             job = {"prompt": job}
-        if not isinstance(job, dict) or not str(job.get("prompt", "")).strip():
+        if (
+            not isinstance(job, dict)
+            or not isinstance(job.get("prompt"), str)
+            or not job["prompt"].strip()
+        ):
             raise RequestError(f"Batch line {line_number} must contain a prompt.")
         job["_line"] = line_number
         jobs.append(job)
@@ -304,8 +308,10 @@ def _batch_out(
     output_format: str,
 ) -> Path:
     raw = job.get("out")
+    if raw is not None and not isinstance(raw, str):
+        raise RequestError("out must be a filename.")
     if raw:
-        filename = Path(str(raw)).name
+        filename = Path(raw).name
     else:
         filename = f"{index:03d}-{_slugify(str(job['prompt']))}.{output_format}"
     return out_dir / filename
@@ -351,12 +357,23 @@ def _batch_request(
     settings: Settings,
     force: bool,
 ) -> GenerateRequest:
+    for name in ("force", "augment"):
+        if name in job and not isinstance(job[name], bool):
+            raise RequestError(f"{name} must be a boolean.")
+    count = job.get("n", 1)
+    if isinstance(count, float) and count.is_integer():
+        count = int(count)
+    if isinstance(count, str) and re.fullmatch(r"[+-]?[0-9]+", count.strip()):
+        try:
+            count = int(count)
+        except ValueError as exc:
+            raise RequestError("n must be an integer.") from exc
+    if not isinstance(count, int) or isinstance(count, bool):
+        raise RequestError("n must be an integer.")
     output_format = str(
         job.get("output_format") or job.get("format") or settings.output_format
     ).lower()
-    extra = job.get("extra_body") or {}
-    if not isinstance(extra, dict):
-        raise RequestError(f"Batch line {job['_line']}: extra_body must be an object.")
+    extra = job.get("extra_body")
     return GenerateRequest(
         prompt=str(job["prompt"]),
         out=_batch_out(
@@ -368,7 +385,7 @@ def _batch_request(
         prompt_spec=_job_prompt_spec(job),
         augment_prompt=bool(job.get("augment", True)),
         model=job.get("model"),
-        n=int(job.get("n", 1)),
+        n=count,
         size=job.get("size"),
         quality=job.get("quality"),
         background=job.get("background"),
@@ -376,7 +393,7 @@ def _batch_request(
         output_compression=job.get("output_compression"),
         moderation=job.get("moderation"),
         force=force or bool(job.get("force", False)),
-        extra_body=extra,
+        extra_body=extra if extra is not None else {},
     )
 
 
@@ -387,46 +404,70 @@ def _handle_batch(args: argparse.Namespace) -> int:
         raise RequestError("concurrency must be between 1 and 25.")
     jobs = _read_batch_jobs(args.input)
     out_dir = Path(args.out_dir).resolve()
-    requests = [
-        _batch_request(
-            job,
-            index=index,
-            out_dir=out_dir,
-            settings=settings,
-            force=args.force,
-        )
-        for index, job in enumerate(jobs, start=1)
-    ]
-
-    results: list[dict[str, Any] | None] = [None] * len(requests)
+    results: list[dict[str, Any] | None] = [None] * len(jobs)
     failures: list[dict[str, Any]] = []
+    pending: list[tuple[int, GenerateRequest]] = []
+    output_lines: dict[Path, int] = {}
 
-    def run(index: int, request: GenerateRequest) -> tuple[int, OperationResult]:
-        client = ImageGenClient(settings)
-        return index, client.generate(request, dry_run=args.dry_run)
+    def record_failure(index: int, exc: Exception) -> None:
+        failures.append(
+            {
+                "job": index + 1,
+                "line": jobs[index]["_line"],
+                "error": str(exc),
+                "error_type": exc.__class__.__name__,
+            }
+        )
 
+    # Reserve all output variants before sending any requests, even with --force.
+    client = ImageGenClient(settings)
+    for index, job in enumerate(jobs):
+        try:
+            request = _batch_request(
+                job, index=index + 1, out_dir=out_dir, settings=settings, force=args.force
+            )
+            preview = client.generate(request, dry_run=True)
+        except RequestError as exc:
+            record_failure(index, exc)
+            if args.fail_fast:
+                break
+            continue
+        for output in preview.outputs:
+            path = Path(output)
+            if path in output_lines:
+                raise RequestError(
+                    f"Batch lines {output_lines[path]} and {job['_line']} "
+                    f"target the same output: {output}"
+                )
+            output_lines[path] = job["_line"]
+        if args.dry_run:
+            results[index] = preview.to_dict()
+        else:
+            pending.append((index, request))
+
+    # Keep at most one request per worker in flight. A failure stops new work
+    # under --fail-fast, while results from already-started calls are retained.
+    cursor = 0
+    active = {}
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
-        future_map = {
-            executor.submit(run, index, request): index for index, request in enumerate(requests)
-        }
-        for future in as_completed(future_map):
-            index = future_map[future]
-            try:
-                _, result = future.result()
-                results[index] = result.to_dict()
-            except Exception as exc:
-                failure = {
-                    "job": index + 1,
-                    "line": jobs[index]["_line"],
-                    "error": str(exc),
-                    "error_type": exc.__class__.__name__,
-                }
-                failures.append(failure)
-                if args.fail_fast:
-                    for pending in future_map:
-                        pending.cancel()
+        while True:
+            while cursor < len(pending) and len(active) < concurrency:
+                if args.fail_fast and failures:
                     break
+                index, request = pending[cursor]
+                cursor += 1
+                active[executor.submit(ImageGenClient(settings).generate, request)] = index
+            if not active:
+                break
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
+                index = active.pop(future)
+                try:
+                    results[index] = future.result().to_dict()
+                except Exception as exc:
+                    record_failure(index, exc)
 
+    failures.sort(key=lambda failure: failure["job"])
     payload = {
         "status": "partial" if failures else ("dry-run" if args.dry_run else "ok"),
         "operation": "batch",

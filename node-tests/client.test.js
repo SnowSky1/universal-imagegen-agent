@@ -89,6 +89,22 @@ test("provider extensions cannot change a planned request before network I/O", a
   assert.equal(api.records.length, 0);
 });
 
+test("invalid image counts cannot be coerced to valid API requests", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "imagegen-invalid-count-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, "source.png");
+  await writeFile(source, "source");
+  const client = new ImageGenClient(settings("https://example.invalid/v1", directory));
+  for (const operation of ["generate", "edit"]) {
+    for (const n of [true, 1.5, [1], null]) {
+      await assert.rejects(
+        client[operation]({ prompt: "A mug", images: [source], n }, { dryRun: true }),
+        RequestError,
+      );
+    }
+  }
+});
+
 test("generate calls a custom compatible endpoint and writes base64 output", async () => {
   const api = await fakeApi();
   const directory = await mkdtemp(join(tmpdir(), "imagegen-node-"));

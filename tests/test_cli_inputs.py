@@ -1,9 +1,12 @@
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
 from universal_imagegen.cli import main
+from universal_imagegen.errors import ProviderError
+from universal_imagegen.provider import OpenAICompatibleProvider
 
 CASES = json.loads(
     (Path(__file__).resolve().parents[1] / "test-fixtures" / "cli-inputs.json").read_text(
@@ -46,3 +49,67 @@ def test_bom_files_and_provider_options(capsys):
     assert payload["request"]["extra_body"] == {"seed": 42}
     assert main(["batch", "jobs.jsonl", "--out-dir", "out", "--dry-run", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["results"][0]["prompt"] == payload["prompt"]
+
+
+def test_batch_preserves_order_and_line_numbers(capsys):
+    fixture = Path(__file__).resolve().parents[1] / "test-fixtures" / "batch-inputs.jsonl"
+    assert main(["batch", str(fixture), "--out-dir", "out", "--dry-run", "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "partial"
+    assert payload["jobs"] == 10
+    assert [len(job["outputs"]) for job in payload["results"]] == [2, 1]
+    assert payload["results"][0]["request"]["extra_body"] == {"seed": 42}
+    assert [failure["line"] for failure in payload["failures"]] == list(range(4, 12))
+    assert all(failure["error_type"] == "RequestError" for failure in payload["failures"])
+
+
+def test_batch_preflight_before_provider_calls(tmp_path, monkeypatch, capsys):
+    calls = []
+
+    def generate(self, payload):
+        calls.append(payload["prompt"])
+        if payload["prompt"].endswith("fail"):
+            raise ProviderError("fixture error")
+        return {"data": [{"b64_json": "aW1hZ2U="}]}
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "generate", generate)
+    jobs = tmp_path / "jobs.jsonl"
+    args = ["batch", str(jobs), "--out-dir", "out", "--json"]
+    jobs.write_text(
+        '# Variants\n{"prompt":"Card","out":"card","n":2}\n\n'
+        '{"prompt":"Other","out":"card-1.png"}\n',
+        encoding="utf-8",
+    )
+    assert main([*args, "--force"]) == 2
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert "lines 2 and 4" in error and "card-1.png" in error
+    assert calls == []
+
+    jobs.write_text('"Valid"\n{"prompt":"Invalid","n":0}\n', encoding="utf-8")
+    assert main([*args, "--fail-fast"]) == 1
+    assert json.loads(capsys.readouterr().out)["failures"][0]["line"] == 2
+    assert calls == []
+
+    jobs.write_text('"OK"\n"fail"\n"skip"\n', encoding="utf-8")
+    assert main([*args, "--concurrency", "1", "--fail-fast"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["results"]) == 1
+    assert payload["failures"][0]["error"] == "fixture error"
+    assert calls == ["Primary request: OK", "Primary request: fail"]
+
+
+def test_fail_fast_keeps_in_flight_failures(tmp_path, monkeypatch, capsys):
+    barrier = threading.Barrier(2, timeout=5)
+
+    def generate(self, payload):
+        barrier.wait()
+        raise ProviderError("simultaneous failure")
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "generate", generate)
+    jobs = tmp_path / "jobs.jsonl"
+    jobs.write_text('"first"\n"second"\n"skip"\n', encoding="utf-8")
+    args = ["batch", str(jobs), "--out-dir", "out", "--concurrency", "2", "--json"]
+    assert main([*args, "--fail-fast"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert [failure["job"] for failure in payload["failures"]] == [1, 2]
+    assert all(failure["error_type"] == "ProviderError" for failure in payload["failures"])

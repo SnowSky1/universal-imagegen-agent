@@ -43,14 +43,18 @@ def _validate_common(
     output_format: str,
     output_compression: int | None,
 ) -> None:
-    if n < 1 or n > 10:
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1 or n > 10:
         raise RequestError("n must be between 1 and 10.")
     fmt = normalize_format(output_format)
     if background == "transparent" and fmt not in {"png", "webp"}:
         raise RequestError("Transparent output requires PNG or WebP.")
-    if background not in {None, "transparent", "opaque", "auto"}:
+    if background not in (None, "transparent", "opaque", "auto"):
         raise RequestError("background must be transparent, opaque, or auto.")
-    if output_compression is not None and not 0 <= output_compression <= 100:
+    if output_compression is not None and (
+        not isinstance(output_compression, int)
+        or isinstance(output_compression, bool)
+        or not 0 <= output_compression <= 100
+    ):
         raise RequestError("output_compression must be between 0 and 100.")
 
 

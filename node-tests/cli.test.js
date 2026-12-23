@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const cli = fileURLToPath(new URL("../bin/imagegen-agent.js", import.meta.url));
 const cases = JSON.parse(
@@ -89,4 +91,73 @@ test("human batch output shows paths, line numbers, and skipped jobs", async (t)
   assert.match(result.stdout, /mug\.png/u);
   assert.match(result.stdout, /Job 2 \(line 3\): RequestError: n must/u);
   assert.doesNotMatch(result.stdout, /undefined/u);
+});
+
+test("batch validates each job and keeps source order and line numbers", async (t) => {
+  const directory = await workspace(t);
+  const fixture = fileURLToPath(new URL("../test-fixtures/batch-inputs.jsonl", import.meta.url));
+  const result = run(directory, "batch", fixture, "--out-dir", "out", "--dry-run", "--json");
+  assert.equal(result.status, 1);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.status, "partial");
+  assert.equal(payload.jobs, 10);
+  assert.deepEqual(payload.results.map((job) => job.outputs.length), [2, 1]);
+  assert.equal(payload.results[0].request.seed, 42);
+  assert.deepEqual(payload.failures.map((failure) => failure.line), [4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.ok(payload.failures.every((failure) => failure.error_type === "RequestError"));
+});
+
+test("batch preflight prevents conflicting outputs and fail-fast stops new calls", async (t) => {
+  const directory = await workspace(t);
+  const calls = [];
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const { prompt } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    calls.push(prompt);
+    const fail = prompt.endsWith("fail");
+    response.writeHead(fail ? 400 : 200, { "content-type": "application/json" });
+    response.end(JSON.stringify(
+      fail ? { error: { message: "fixture error" } } : { data: [{ b64_json: "aW1hZ2U=" }] },
+    ));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+
+  async function batch(lines, ...options) {
+    await writeFile(join(directory, "jobs.jsonl"), lines.join("\n"));
+    const args = [cli, "batch", "jobs.jsonl", "--out-dir", "out", "--json", ...options];
+    const result = await promisify(execFile)(process.execPath, args, {
+      cwd: directory,
+      timeout: 10_000,
+      env: {
+        IMAGEGEN_API_KEY: "local-test-key",
+        IMAGEGEN_BASE_URL: `http://127.0.0.1:${server.address().port}/v1`,
+        IMAGEGEN_MODEL: "cli-test",
+      },
+    }).catch((error) => error);
+    assert.equal(result.stderr, "");
+    return { code: result.code, payload: JSON.parse(result.stdout) };
+  }
+
+  const duplicate = await batch([
+    "# Variants",
+    '{"prompt":"Card","out":"card","n":2}',
+    "",
+    '{"prompt":"Other","out":"card-1.png"}',
+  ], "--force");
+  assert.equal(duplicate.code, 2);
+  assert.match(duplicate.payload.error, /lines 2 and 4.*card-1\.png/u);
+  assert.deepEqual(calls, []);
+
+  const invalid = await batch(['"Valid"', '{"prompt":"Invalid","n":0}'], "--fail-fast");
+  assert.equal(invalid.code, 1);
+  assert.equal(invalid.payload.failures[0].line, 2);
+  assert.deepEqual(calls, []);
+
+  const live = await batch(['"OK"', '"fail"', '"skip"'], "--concurrency", "1", "--fail-fast");
+  assert.equal(live.code, 1);
+  assert.equal(live.payload.results.length, 1);
+  assert.equal(live.payload.failures[0].error, "fixture error");
+  assert.deepEqual(calls, ["Primary request: OK", "Primary request: fail"]);
 });

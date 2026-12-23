@@ -1,0 +1,12 @@
+# A valid job, malformed jobs with their original line numbers, and a final valid job.
+{"prompt":"A mug","n":"2","out":"mug.png","extra_body":{"seed":42}}
+
+{"prompt":"A bowl","n":1.9}
+{"prompt":"A dish","n":true}
+{"prompt":"A vase","n":"three"}
+{"prompt":"A fork","fields":[]}
+{"prompt":"A plate","extra_body":[]}
+{"prompt":"A spoon","extra_body":{"n":2}}
+{"prompt":"A pan","force":"false"}
+{"prompt":"A cup","output_compression":true}
+{"prompt":"A bottle","out":"bottle.png"}

@@ -59,6 +59,13 @@ function normalizeFormat(value) {
   return format === "jpg" ? "jpeg" : format;
 }
 
+function imageCount(value = 1) {
+  if (typeof value === "string" && /^[+-]?\d+$/u.test(value.trim())) {
+    return Number(value);
+  }
+  return value;
+}
+
 function validateCommon({
   n,
   background,
@@ -297,7 +304,7 @@ export class ImageGenClient {
     const outputFormat = normalizeFormat(
       request.outputFormat || this.settings.outputFormat,
     );
-    const n = Number(request.n ?? 1);
+    const n = imageCount(request.n);
     validateCommon({
       n,
       background: request.background,
@@ -383,7 +390,7 @@ export class ImageGenClient {
     const outputFormat = normalizeFormat(
       request.outputFormat || this.settings.outputFormat,
     );
-    const n = Number(request.n ?? 1);
+    const n = imageCount(request.n);
     validateCommon({
       n,
       background: request.background,
