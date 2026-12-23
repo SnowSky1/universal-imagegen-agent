@@ -7,13 +7,11 @@ import { installSkill } from "./install-skill.js";
 import { buildPrompt, readInputFile, readPrompt } from "./prompting.js";
 import { VERSION } from "./version.js";
 
-const VALUE_OPTIONS = new Set([
-  "config",
-  "base-url",
-  "model",
-  "output-dir",
-  "prompt",
+const CONFIG_OPTIONS = ["config", "base-url", "model", "output-dir"];
+const PROMPT_OPTIONS = [
   "prompt-file",
+  "input-role",
+  "no-augment",
   "use-case",
   "asset-type",
   "scene",
@@ -26,22 +24,37 @@ const VALUE_OPTIONS = new Set([
   "text",
   "constraints",
   "avoid",
-  "out",
-  "n",
+];
+// These options already act as defaults for individual batch jobs.
+const GENERATION_DEFAULTS = [
   "size",
   "quality",
   "background",
-  "output-format",
-  "format",
   "output-compression",
   "moderation",
+];
+const REQUEST_OPTIONS = [
+  ...CONFIG_OPTIONS,
+  ...PROMPT_OPTIONS,
+  ...GENERATION_DEFAULTS,
+  "out",
+  "n",
+  "output-format",
+  "format",
   "extra-json",
-  "mask",
-  "input-fidelity",
-  "out-dir",
-  "concurrency",
-  "target",
-  "name",
+  "force",
+  "dry-run",
+];
+const COMMAND_OPTIONS = new Map([
+  ["config", new Set(CONFIG_OPTIONS)],
+  ["prompt", new Set(PROMPT_OPTIONS)],
+  ["generate", new Set(REQUEST_OPTIONS)],
+  ["edit", new Set([...REQUEST_OPTIONS, "prompt", "image", "mask", "input-fidelity"])],
+  ["batch", new Set([
+    "config", "base-url", "model", ...GENERATION_DEFAULTS,
+    "out-dir", "concurrency", "force", "dry-run", "fail-fast",
+  ])],
+  ["install-skill", new Set(["target", "name", "force", "dry-run"])],
 ]);
 const MULTI_OPTIONS = new Set(["image", "input-role"]);
 const FLAG_OPTIONS = new Set([
@@ -57,27 +70,33 @@ function camel(value) {
   return value.replace(/-([a-z])/gu, (_, character) => character.toUpperCase());
 }
 
-function parseArguments(tokens) {
+function parseArguments(command, tokens) {
+  const allowed = COMMAND_OPTIONS.get(command);
+  if (!allowed) throw new RequestError(`Unknown command: ${command}`);
   const options = {};
   const positionals = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    if (token === "-h") {
+      options.help = true;
+      continue;
+    }
     if (!token.startsWith("--")) {
       positionals.push(token);
       continue;
     }
     const equal = token.indexOf("=");
     const rawName = token.slice(2, equal >= 0 ? equal : undefined);
-    const name = camel(rawName);
+    if (rawName !== "json" && rawName !== "help" && !allowed.has(rawName)) {
+      throw new RequestError(`Unknown option for ${command}: --${rawName}`);
+    }
+    const name = rawName === "format" ? "outputFormat" : camel(rawName);
     if (FLAG_OPTIONS.has(rawName)) {
       if (equal >= 0) {
         throw new RequestError(`--${rawName} does not accept a value.`);
       }
       options[name] = true;
       continue;
-    }
-    if (!VALUE_OPTIONS.has(rawName) && !MULTI_OPTIONS.has(rawName)) {
-      throw new RequestError(`Unknown option: --${rawName}`);
     }
     const value =
       equal >= 0
@@ -94,6 +113,12 @@ function parseArguments(tokens) {
     } else {
       options[name] = value;
     }
+  }
+  const limit = ["prompt", "generate", "batch"].includes(command) ? 1 : 0;
+  if (!options.help && positionals.length > limit) {
+    throw new RequestError(
+      `Unexpected positional argument for ${command}. Quote prompts or paths that contain spaces.`,
+    );
   }
   return { options, positionals };
 }
@@ -162,8 +187,7 @@ function generateRequest(options, prompt, overrides = {}) {
     size: overrides.size || options.size,
     quality: overrides.quality || options.quality,
     background: overrides.background || options.background,
-    outputFormat:
-      overrides.outputFormat || options.outputFormat || options.format,
+    outputFormat: overrides.outputFormat || options.outputFormat,
     outputCompression:
       overrides.outputCompression ??
       (options.outputCompression === undefined
@@ -433,7 +457,7 @@ async function runBatch(options, positional) {
 }
 
 async function dispatch(command, options, positional) {
-  if (options.help || command === "help") {
+  if (options.help) {
     console.log(help());
     return 0;
   }
@@ -512,14 +536,14 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(`imagegen-agent ${VERSION}`);
     return 0;
   }
-  if (!argv.length || argv.includes("--help") && argv.length === 1) {
+  if (!argv.length || ["help", "--help", "-h"].includes(argv[0])) {
     console.log(help());
     return 0;
   }
   const jsonOutput = argv.includes("--json");
   try {
     const command = argv[0];
-    const { options, positionals } = parseArguments(argv.slice(1));
+    const { options, positionals } = parseArguments(command, argv.slice(1));
     return await dispatch(command, options, positionals);
   } catch (error) {
     const expected = error instanceof ImageGenError;

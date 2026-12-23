@@ -65,6 +65,27 @@ test("UTF-8 BOM files and provider-specific options survive dry-run", async (t) 
   assert.equal(JSON.parse(batch.stdout).results[0].prompt, payload.prompt);
 });
 
+test("help cannot become a paid prompt and option aliases follow argument order", async (t) => {
+  const directory = await workspace(t);
+  const help = run(directory, "generate", "-h");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage:/u);
+  const result = run(
+    directory, "generate", "A mug", "--output-format", "png", "--format=webp",
+    "--dry-run", "--json",
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const payload = JSON.parse(result.stdout);
+  assert.equal(payload.request.output_format, "webp");
+  assert.match(payload.outputs[0], /\.webp$/u);
+  const batch = run(
+    directory, "batch", "jobs.jsonl", "--out-dir", "out", "--quality", "high",
+    "--dry-run", "--json",
+  );
+  assert.equal(batch.status, 0, batch.stderr);
+  assert.equal(JSON.parse(batch.stdout).results[0].request.quality, "high");
+});
+
 test("skill installation reports its destination and restart instructions", async (t) => {
   const directory = await workspace(t);
   const result = run(directory, "install-skill", "--target", "skills");

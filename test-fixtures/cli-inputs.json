@@ -1,4 +1,10 @@
 [
+  { "name": "extra prompt words", "args": ["generate", "A", "mug"], "contains": "argument" },
+  { "name": "edit with positional prompt", "args": ["edit", "Old", "--prompt", "New", "--image", "input.png"], "contains": "argument" },
+  { "name": "generation with edit image", "args": ["generate", "A mug", "--image", "input.png"], "contains": "--image" },
+  { "name": "generation with batch destination", "args": ["generate", "A mug", "--out-dir", "out"], "contains": "--out-dir" },
+  { "name": "batch with ignored count", "args": ["batch", "jobs.jsonl", "--out-dir", "out", "--n", "3"], "contains": "--n" },
+  { "name": "batch with ignored format", "args": ["batch", "jobs.jsonl", "--out-dir", "out", "--format", "webp"], "contains": "--format" },
   { "name": "missing batch", "args": ["batch", "missing.jsonl", "--out-dir", "out"], "contains": "not found" },
   { "name": "missing prompt", "args": ["generate", "--prompt-file", "missing.txt"], "contains": "not found" },
   { "name": "bad encoding", "args": ["generate", "--prompt-file", "invalid.txt"], "contains": "UTF-8" },
