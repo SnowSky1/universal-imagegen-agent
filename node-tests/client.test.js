@@ -112,9 +112,10 @@ test("invalid image counts cannot be coerced to valid API requests", async (t) =
   }
 });
 
-test("generate calls a custom compatible endpoint and writes base64 output", async () => {
-  const api = await fakeApi();
+test("generate calls a custom compatible endpoint and writes base64 output", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "imagegen-node-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const api = await fakeApi();
   try {
     const out = join(directory, "generated.png");
     const result = await new ImageGenClient(
@@ -131,9 +132,10 @@ test("generate calls a custom compatible endpoint and writes base64 output", asy
   }
 });
 
-test("edit sends multipart data and downloads URL output", async () => {
-  const api = await fakeApi();
+test("edit sends multipart data and downloads URL output", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "imagegen-node-edit-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const api = await fakeApi();
   try {
     const source = join(directory, "source.png");
     const second = join(directory, "reference.JPG");

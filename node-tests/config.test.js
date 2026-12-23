@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { loadSettings, publicSettings } from "../node/config.js";
 
-test("configuration preserves precedence and redacts the key", async () => {
+test("configuration preserves precedence and redacts the key", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "imagegen-config-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(
     join(directory, ".imagegen.toml"),
     [
