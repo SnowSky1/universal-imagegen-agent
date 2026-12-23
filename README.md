@@ -1,317 +1,175 @@
 # Universal ImageGen Agent
 
-[![GitHub stars](https://img.shields.io/github/stars/SnowSky1/universal-imagegen-agent?style=flat-square)](https://github.com/SnowSky1/universal-imagegen-agent/stargazers)
-[![npm version](https://img.shields.io/npm/v/universal-imagegen-agent?style=flat-square)](https://www.npmjs.com/package/universal-imagegen-agent)
-[![npm downloads](https://img.shields.io/npm/dm/universal-imagegen-agent?style=flat-square)](https://www.npmjs.com/package/universal-imagegen-agent)
-[![CI](https://img.shields.io/github/actions/workflow/status/SnowSky1/universal-imagegen-agent/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/SnowSky1/universal-imagegen-agent/actions/workflows/ci.yml)
+把图像生成和编辑接入能运行命令的智能体。用一条命令检查提示词、画幅、张数和输出路径，再决定是否调用模型。可选 Node.js CLI、Python 客户端，或安装随附的 `universal-imagegen` 技能。
+
+**[在线预览命令](https://snowsky1.github.io/open-source/#imagegen)** · [本地生成与编辑示例](examples/README.md) · [接入指南](references/integration.md) · [English](README.en.md)
+
+[![CI](https://github.com/SnowSky1/universal-imagegen-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SnowSky1/universal-imagegen-agent/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/universal-imagegen-agent?style=flat-square)](https://www.npmjs.com/package/universal-imagegen-agent)
 [![License](https://img.shields.io/github/license/SnowSky1/universal-imagegen-agent?style=flat-square)](LICENSE)
 
-**开始验证：** [完整 generate → edit 案例](examples/README.md) ·
-[更新记录](CHANGELOG.md) ·
-[English](README.en.md) ·
-[作者展示页：Agent 与 AI](http://122.51.52.78/)
+## 先试一条命令
 
-`v0.1.1` 修复了 Node.js 将 `n=0` 静默变成 `n=1` 的行为，并为
-Node.js/Python CLI 加入共享的数量边界用例。未指定数量时仍默认生成一张。
+安装 Node.js 20 或更高版本后，在任意空目录运行以下命令。首次使用 npx 可能会下载软件包。`--dry-run` 不需要 API 密钥，不会调用生图服务或写入图片。
 
-这是一个从 OpenAI Codex `imagegen` skill 改造而来的、面向通用智能体的独立项目。它把 Codex 生图能力中已经沉淀下来的任务决策流程、提示词工程、用例分类、编辑不变量和提示词范例库抽离出来，使任意具备 shell 或 Python 调用能力的智能体，都能直接复用这套成熟方法来生成和编辑图片，而不必依赖 Codex 专有的内置图片工具。
-
-随着 Qwen-Image、Qwen-Image-2.1 等开放图像模型快速发展，智能体已经拥有越来越多可选择的生图后端。本项目不绑定某个模型：既可以连接 OpenAI Images API，也可以连接实现兼容接口的第三方服务；将 Qwen-Image 部署到本地或推理服务后，还可以通过 OpenAI-compatible 网关或新增适配器，把 Qwen 的开放模型能力与本项目继承自 Codex 的提示词库、工作流和质量约束组合起来，让不同智能体获得更稳定、更专业的生图体验。
-
-> 当前内置的是 OpenAI-compatible Images API 适配层。Qwen 本地 Diffusers、ComfyUI 或 SGLang 推理后端尚未直接内置，需要通过兼容网关接入或新增 provider adapter。
-
-项目提供：
-
-- 可由任意具备 shell 能力的智能体调用的 `imagegen-agent` CLI；
-- 可通过 npm、pnpm 或 Python 安装；
-- 可嵌入其他程序的 Node.js 与 Python 接口；
-- 一条命令安装到 Codex 或兼容智能体的 `universal-imagegen` skill；
-- `--json` 机器可读输出和稳定的退出码；
-- 独立 API 密钥、自定义 `base_url`、模型、请求头和扩展请求参数；
-- 生成、编辑、多图输入、遮罩和 JSONL 批处理；
-- 非覆盖式输出、dry-run、提示词结构化和敏感配置脱敏；
-- 完整保留的上游技能快照，位于 `upstream/imagegen/`。
-
-当前改造日期为 2026-09-24。新配置默认使用
-`gpt-image-2.5-sunburst`，但模型不是硬编码限制，任何部署都可以通过
-环境变量、TOML 或命令行替换。
-
-## 为什么适合 Qwen-Image 等开放模型
-
-图像模型本身决定画面生成能力，而智能体侧的任务理解、提示词组织、输入图片角色标注、编辑不变量和结果检查同样决定最终质量。这个项目负责后半部分：
-
-- 把用户的自然语言请求转换为结构清晰、面向生产的图片提示词；
-- 区分新图生成、参考图生成、局部编辑、多图合成和批量资源等任务；
-- 为编辑任务持续锁定人物身份、布局、文字、边缘和背景等不变量；
-- 复用 Codex `imagegen` skill 中的 use-case taxonomy 和提示词范例；
-- 用统一 CLI、Python API 和 JSON 结果，让不同智能体共享同一套生图能力；
-- 通过可配置 provider，将相同工作流用于 OpenAI 模型、Qwen-Image 部署或其他兼容服务。
-
-因此，接入 Qwen-Image 并不意味着每个智能体都要重新设计提示词系统。只要部署端提供兼容 API，智能体就可以继续使用本项目的 `SKILL.md`、提示词库和执行协议；如果部署端接口不同，也只需新增 provider adapter，而不需要重写上层智能体工作流。
-
-## 目录
-
-```text
-.
-├── SKILL.md                    # 适用于通用智能体的技能说明
-├── agents/openai.yaml          # Skill 的 UI 与自动发现元数据
-├── bin/                        # npm/pnpm 安装后的 CLI 入口
-├── node/                       # Node.js CLI、API 与 skill 安装器
-├── node-tests/                 # Node.js 测试
-├── src/universal_imagegen/     # CLI、配置、提示词与 API 适配层
-├── tests/                      # 不调用真实 API 的单元测试
-├── references/                 # 通用提示词与集成说明
-├── upstream/imagegen/          # 未修改的原始 skill 快照
-├── imagegen.example.toml       # 非敏感配置示例
-└── .env.example               # API 环境变量示例
+```bash
+npx universal-imagegen-agent generate "An alpine lake below snow peaks at sunset" --size 1536x1024 --n 2 --output-format png --out output/alpine.png --dry-run --json
 ```
 
-## 安装
+结果中的 `status` 应为 `dry-run`。`outputs` 列出两个计划路径，分别以 `alpine-1.png` 和 `alpine-2.png` 结尾。将 `--n 2` 改为 `--n 1` 后，文件名变为 `alpine.png`。
 
-### 安装本次修复版 v0.1.2
+[![切换主题、比例与张数，预览将要执行的命令和文件名](docs/request-preview-zh.png)](https://snowsky1.github.io/open-source/#imagegen)
 
-`v0.1.2` 已发布到 npm，可固定版本安装：
+图中是浏览器里的 SVG 构图示意。它用来解释请求参数，不代表任何模型的出图效果。
+
+## 选择版本
+
+| 适用情形 | 获取方式 |
+| --- | --- |
+| 使用已发布版本 | [npm 0.1.2](https://www.npmjs.com/package/universal-imagegen-agent/v/0.1.2) 或 [GitHub Release](https://github.com/SnowSky1/universal-imagegen-agent/releases/tag/v0.1.2)，后者包含 npm 压缩包、Python wheel 和源码包。 |
+| 使用本次修复 | 从 GitHub 的 `main` 分支安装。批处理重名检查、扩展参数校验和技能安装预览尚未发布到 npm，详见[更新记录](CHANGELOG.md)。 |
+
+全局安装时选择适合自己的包管理器。
 
 ```bash
 npm install --global universal-imagegen-agent@0.1.2
-imagegen-agent --version
 ```
-
-本版本修复了数量校验和 npm CLI 入口，并通过 GitHub Actions 可信发布。
-需要直接下载安装包、Python wheel 或源码包时，可查看
-[v0.1.2 Release](https://github.com/SnowSky1/universal-imagegen-agent/releases/tag/v0.1.2)。
-
-### npm
 
 ```bash
-npm install --global universal-imagegen-agent
+pnpm add --global universal-imagegen-agent@0.1.2
 ```
 
-### pnpm
+如果要用主分支的改动，建议先单独克隆验证，避免影响已安装的命令。
 
 ```bash
-pnpm add --global universal-imagegen-agent
+git clone https://github.com/SnowSky1/universal-imagegen-agent.git
+cd universal-imagegen-agent
+npm ci
+node bin/imagegen-agent.js generate "A ceramic mug" --dry-run --json
+node examples/verify-batch.mjs
+node examples/verify-workflow.mjs
 ```
 
-安装后可直接运行：
+`verify-batch.mjs` 检查三项任务的四个文件名、错误行号与重名拒绝。`verify-workflow.mjs` 启动临时本地 HTTP 服务，用单像素 PNG 验证生成、落盘和 multipart 编辑上传。两个示例都不访问外部模型。
+
+确认需要全局安装 GitHub 版时，可在已安装 Git 的机器上执行 `npm install --global github:SnowSky1/universal-imagegen-agent#main`。主分支保留上次发布的版本号，复现问题时请同时记录 `git rev-parse --short HEAD` 或安装来源。
+
+## 把技能装到智能体
+
+以下安装器由 Node.js 版提供。默认目录是 `$CODEX_HOME/skills/universal-imagegen`。未设置 `CODEX_HOME` 时使用 `~/.codex/skills/universal-imagegen`。
+
+**只有新版主分支支持不落盘的安装预览。** 请在上面克隆的仓库中运行这条命令。npm 0.1.2 的安装器会忽略 `--dry-run`。
 
 ```bash
-imagegen-agent --version
-imagegen-agent config --json
+node bin/imagegen-agent.js install-skill --target ./local-skills --dry-run --json
 ```
 
-也可以不进行全局安装：
+确认目标目录后再实际安装。全局安装过 CLI 的用户可执行 `imagegen-agent install-skill`，也可以直接用 `npx universal-imagegen-agent install-skill` 或 `pnpm dlx universal-imagegen-agent install-skill`。完成后重启或重新加载智能体。
 
-```bash
-npx universal-imagegen-agent generate "A ceramic mug" --dry-run --json
-pnpm dlx universal-imagegen-agent generate "A ceramic mug" --dry-run --json
-```
+`--target` 指定技能父目录，`--name` 只接受单个目录名。默认保留已有同名技能。`--force` 会替换该目录内容，使用前请保留个人修改。
 
-如果 npm registry 版本尚未发布或需要测试最新的 `main`：
+## 配置模型和服务
 
-```bash
-npm install --global github:SnowSky1/universal-imagegen-agent
-pnpm add --global github:SnowSky1/universal-imagegen-agent
-```
-
-### 安装相应 skill
-
-全局安装 CLI 后：
-
-```bash
-imagegen-agent install-skill
-```
-
-不全局安装：
-
-```bash
-npx universal-imagegen-agent install-skill
-pnpm dlx universal-imagegen-agent install-skill
-```
-
-默认安装位置为：
-
-```text
-$CODEX_HOME/skills/universal-imagegen
-```
-
-未设置 `CODEX_HOME` 时使用：
-
-```text
-~/.codex/skills/universal-imagegen
-```
-
-可通过 `--target` 安装到其他智能体的技能目录：
-
-```bash
-imagegen-agent install-skill --target /path/to/agent/skills
-```
-
-已有同名 skill 时默认不覆盖；确认替换时添加 `--force`。安装完成后重启或重新加载智能体，使其发现 `$universal-imagegen`。
-
-### Python 开发版
-
-需要 Python 3.11 或更高版本：
-
-```powershell
-uv sync --extra dev
-```
-
-## 配置 API
-
-复制环境变量示例：
-
-```powershell
-Copy-Item .env.example .env
-```
-
-在本机 `.env` 中填写密钥：
+复制 [.env.example](.env.example) 为本机 `.env`，只在本机填写密钥。使用其他兼容服务时，请同时核对 API 地址和模型 ID。
 
 ```dotenv
-IMAGEGEN_API_KEY=your-local-secret
+IMAGEGEN_API_KEY=
 IMAGEGEN_BASE_URL=https://api.openai.com/v1
 IMAGEGEN_MODEL=gpt-image-2.5-sunburst
 ```
 
-`.env` 已被 Git 忽略。请勿把真实密钥提交到仓库。
+配置优先级依次为命令行非敏感选项、环境变量、项目 `.env`、[TOML 配置](imagegen.example.toml) 和内置默认值。TOML 可用 `--config`、`IMAGEGEN_CONFIG` 或默认文件 `.imagegen.toml` 指定。密钥通过环境变量提供。不要把密钥写进命令、提示词或提交记录。
 
-如需项目级非敏感配置：
+- 默认服务采用 [OpenAI Image API](https://developers.openai.com/api/docs/guides/image-generation)。具体模型能否使用取决于服务商和账号权限。
+- 自托管 Qwen-Image 等模型需要提供兼容接口的网关，或另写适配器。当前未内置原生 Diffusers、ComfyUI 或 SGLang 推理。
+- 自定义服务会收到提示词、图片和请求头。`IMAGEGEN_HEADERS_JSON` 可配置额外请求头。分享 `config --json` 结果前仍要移除私有地址和本机路径。
 
-```powershell
-Copy-Item imagegen.example.toml .imagegen.toml
-```
+## 生成、编辑与批处理
 
-配置优先级从高到低为：
+以下假设已安装 CLI。先检查当前配置和预览内容。
 
-1. 命令行中的模型、URL、输出等非敏感参数；
-2. `IMAGEGEN_*` 环境变量及 `.env`；
-3. `--config`、`IMAGEGEN_CONFIG` 或当前目录 `.imagegen.toml`；
-4. 项目默认值。
-
-为了避免 shell 历史和进程列表泄密，CLI 故意不提供 `--api-key` 参数。
-TOML 中只写 `api_key_env`，密钥本身放在环境变量。
-
-### 自定义兼容服务
-
-只要服务实现兼容的 Images API，即可配置：
-
-```dotenv
-IMAGEGEN_API_KEY=provider-secret
-IMAGEGEN_BASE_URL=https://example.com/v1
-IMAGEGEN_MODEL=provider-image-model
-IMAGEGEN_HEADERS_JSON={"X-Project":"demo"}
-```
-
-自定义服务会收到提示词、输入图像及请求头，请只使用可信端点。
-
-## 常用命令
-
-检查配置，输出会自动隐藏密钥：
-
-```powershell
-imagegen-agent config
+```bash
 imagegen-agent config --json
+imagegen-agent prompt "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --json
+imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --dry-run --json
 ```
 
-仅验证请求，不联网：
+接下来的两条命令会向配置的服务发送请求，可能产生费用。编辑时明确写出需要保留的主体、构图和细节。
 
-```powershell
-imagegen-agent generate "一只放在石桌上的陶瓷杯" `
-  --use-case product-mockup `
-  --style "clean product photography" `
-  --constraints "no logo; no watermark" `
-  --dry-run --json
+```bash
+imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --json
+imagegen-agent edit --image output/mug.png --prompt "Change only the background to warm cream" --constraints "Preserve the mug, handle, framing and edges" --out output/mug-edited.png --json
 ```
 
-生成：
+多个参考图可重复指定 `--image`，局部编辑可加 `--mask`。文件默认不会被覆盖。提示词写法和输入图角色说明见 [SKILL.md](SKILL.md) 与[提示词示例](references/prompting.md)。
 
-```powershell
-imagegen-agent generate "A quiet alpine cabin at dawn" `
-  --size 1536x1024 `
-  --quality high `
-  --out output/imagegen/alpine-cabin.png
+处理多个不同任务时，每行写一个 JSON 对象。把张数 `n`、格式 `output_format` 和质量 `quality` 写进每行任务，便于在 Node.js 和 Python 间切换。在源码目录试用 [examples/batch.jsonl](examples/batch.jsonl)。
+
+```bash
+node bin/imagegen-agent.js batch examples/batch.jsonl --out-dir output/batch --concurrency 2 --dry-run --json
 ```
 
-编辑：
+主分支会先展开每项任务的输出文件名。若 `alpine.png` 生成两张图片，另一行又指定 `alpine-1.png`，整批会在发送请求前停止。`--force` 不能解除同一批次的路径冲突。`--fail-fast` 遇到预检错误时不发送任务，运行中遇到错误时停止分发新任务，并保留已在途的结果。
 
-```powershell
-imagegen-agent edit `
-  --image input.png `
-  --prompt "Change only the background to a warm sunset" `
-  --constraints "keep the subject, framing, and edges unchanged" `
-  --out output/imagegen/sunset-edit.png
-```
+## 程序接入
 
-批处理：
+### Node.js
 
-```jsonl
-{"prompt":"A gray wolf in snow","out":"wolf.png","size":"1024x1024"}
-{"prompt":"A matte ceramic mug","out":"mug.png","quality":"high"}
-```
+在源码仓库根目录或本地安装了 `universal-imagegen-agent` 的项目中，可在 `.mjs` 文件里运行以下代码。
 
-```powershell
-imagegen-agent batch jobs.jsonl `
-  --out-dir output/imagegen/batch `
-  --concurrency 4 --json
-```
+```js
+import { ImageGenClient, loadSettings } from "universal-imagegen-agent";
 
-## 智能体调用约定
-
-智能体应优先执行 dry-run，确认提示词、模型与输出路径后再进行真实请求。
-真实执行时建议使用 `--json`，其标准输出只包含结果对象，进度和错误写入
-标准错误。成功退出码为 `0`，配置或输入错误为 `2`，API/网络/写入失败为
-`1`。
-
-完整的行为约束、决策树和提示词分类见 [SKILL.md](SKILL.md)。
-
-## Node.js 接口
-
-```javascript
-import {
-  ImageGenClient,
-  loadSettings,
-} from "universal-imagegen-agent";
-
-const settings = await loadSettings();
-const client = new ImageGenClient(settings);
-const result = await client.generate({
-  prompt: "A minimal ceramic mug product photo",
-  out: "output/imagegen/mug.png",
-});
+const client = new ImageGenClient(await loadSettings());
+const result = await client.generate(
+  { prompt: "A ceramic mug", n: 2, out: "output/mug.png" },
+  { dryRun: true },
+);
 console.log(result.outputs);
 ```
 
-## Python 接口
+### Python
+
+在源码根目录使用 Python 3.11+ 和 uv 执行 `uv sync --locked --extra dev`。使用 `uv run python` 运行以下代码，或通过 `uv run imagegen-agent generate "A ceramic mug" --dry-run --json` 调用命令行。
 
 ```python
-from universal_imagegen import ImageGenClient, GenerateRequest, load_settings
+from universal_imagegen import GenerateRequest, ImageGenClient, load_settings
 
-settings = load_settings()
-client = ImageGenClient(settings)
-result = client.generate(
-    GenerateRequest(
-        prompt="A minimal ceramic mug product photo",
-        out="output/imagegen/mug.png",
-    )
-)
+client = ImageGenClient(load_settings())
+request = GenerateRequest(prompt="A ceramic mug", n=2, out="output/mug.png")
+result = client.generate(request, dry_run=True)
 print(result.outputs)
 ```
 
-## 验证和使用反馈
+### 机器可读结果
 
-从源码目录运行 `node examples/verify-workflow.mjs`，可以实际走通本地
-HTTP 请求、PNG 文件保存和 multipart 编辑上传，并得到 `verification.json`。
-该案例返回明确标注的单像素测试图片，用于验证集成链路；真实模型的运行说明和
-验证边界见 [案例文档](examples/README.md)。
+`--json` 将结果或错误作为单个 JSON 对象写到标准输出。调用程序应同时读取退出码和 `status`。
 
-如已接入自己的服务，欢迎通过 GitHub Issues 中的
-**Provider compatibility feedback** 表单提供成功记录或错误复现。
-请包含版本、运行环境、provider/model 名称和脱敏命令，不要提交密钥。
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 成功或预览通过 |
+| `1` | 服务、网络、下载或写入失败，或批次中有任务失败。查看 `failures` 的任务序号和原始行号。 |
+| `2` | 配置或输入无效，包括批次文件不存在和同批输出重名 |
 
-## 许可证和来源
+主分支会拒绝用错子命令的选项、未加引号产生的多余参数、空的编辑输入和部分无效输出路径。例如，带输入图片时请用 `edit --image`，单张图的路径用 `--out`，批量任务的目录用 `--out-dir`。预览无法验证服务权限、剩余额度或所有文件系统写入条件。
 
-项目使用 Apache License 2.0。原始 skill 未经修改保存在
-`upstream/imagegen/`，改造说明见 `NOTICE`。根目录代码与文档是为通用
-智能体重新组织的派生实现。
+`--extra-json`、JavaScript 的 `extraBody` 和 Python 的 `extra_body` 仅用于服务商扩展字段。请用专用选项设置模型、提示词、张数、尺寸和输出格式等标准字段。详见[接入约定](references/integration.md)。
 
-如果这个项目帮助你把 Codex 的提示词能力带到了更多智能体或开放模型中，欢迎给仓库点一个 Star，并分享你接入的模型或 provider adapter。
+## 验证与反馈
+
+```bash
+npm run check
+npm test
+node examples/verify-workflow.mjs
+node examples/verify-batch.mjs
+uv run ruff check .
+uv run ruff format --check src tests
+uv run pytest
+uv build
+```
+
+遇到问题时，请按情况提交[客户端问题](https://github.com/SnowSky1/universal-imagegen-agent/issues/new?template=cli-bug.yml)或[服务商兼容性反馈](https://github.com/SnowSky1/universal-imagegen-agent/issues/new?template=provider-feedback.yml)。请提供安装来源、运行环境、脱敏命令和退出码，避免公开密钥、私有服务地址或未获许可的输入图片。
+
+## 来源
+
+从 OpenAI Codex 的 `imagegen` 技能独立改造，保留其工作流、提示词范例和编辑约束。未修改的原始快照在 [upstream/imagegen](upstream/imagegen/)，改造记录见 [NOTICE](NOTICE)，许可证为 [Apache 2.0](LICENSE)。

@@ -1,88 +1,87 @@
-# Integration guide
+# Integrating the CLI with an agent
 
-This project is deliberately host-neutral. Any agent that can execute a command
-and parse JSON can use it.
+Use the CLI when your application can run commands and read JSON. This guide covers GitHub `main`. The [changelog](https://github.com/SnowSky1/universal-imagegen-agent/blob/main/CHANGELOG.md) identifies changes since npm 0.1.2.
 
-## Install through npm or pnpm
+## Inspect a request
 
-```bash
-npm install --global universal-imagegen-agent
-# or
-pnpm add --global universal-imagegen-agent
-```
-
-Install the accompanying skill:
+Run commands in the intended working directory. Pass each flag, filename and quoted prompt as a separate argument.
 
 ```bash
-imagegen-agent install-skill
+imagegen-agent config --json
+imagegen-agent prompt "A blue cup on a wooden table" --style "soft window light" --json
+imagegen-agent generate "A blue cup on a wooden table" --out output/cup.png --dry-run --json
 ```
 
-For an ephemeral invocation, use `npx universal-imagegen-agent` or
-`pnpm dlx universal-imagegen-agent`.
+1. Check `configuration.provider`, `base_url`, `model` and `api_key_present`. Planning a request needs no credentials.
+2. Review the final prompt and `outputs`. Use `--prompt-file` for long UTF-8 prompts. For edits, repeat `--image` and describe each input's role.
+3. Remove `--dry-run` only when you intend to send a live request. Previews cannot confirm model access, feature support or charges.
+4. Check the exit code, parse the complete JSON object and verify returned files before reporting success.
 
-## Stable command contract
+| Command | Purpose |
+| --- | --- |
+| `config` | Show resolved settings, header names and whether a credential is present. |
+| `prompt` | Build the prompt locally. |
+| `generate` | Request 1–10 variants. Use `--out` for a file or `--output-dir` for the default folder. |
+| `edit` | Send one or more images, a prompt and an optional mask. Each input must be nonempty and at most 50 MiB. |
+| `batch` | Run up to 500 distinct generation jobs from JSONL. Requires `--out-dir`. |
+| `install-skill` | Install the bundled skill with Node.js. `--target` selects the parent directory. |
 
-Use:
+To preview installation, use `node bin/imagegen-agent.js install-skill --target ./skills --dry-run --json` in a current checkout. **The installer in npm 0.1.2 ignores `--dry-run` and may write files.**
+
+## Parse results
+
+For normal invocations with `--json`, read a single JSON object from standard output. Help and version flags print plain text.
+
+| Exit | Status | What to do |
+| --- | --- | --- |
+| `0` | `ok` or `dry-run` | Use `outputs` on image operations. Dry-run paths are plans. |
+| `1` | `partial` | Inspect `results` and `failures` before retrying jobs. |
+| `1` | `error` | Inspect the provider, network, response or output error. |
+| `2` | `error` | Correct the configuration or request before retrying. |
+
+For example, `imagegen-agent generate "A cup" --n 0 --dry-run --json` exits with code `2` and returns this object.
+
+```json
+{
+  "status": "error",
+  "error_type": "RequestError",
+  "error": "n must be between 1 and 10.",
+  "exit_code": 2
+}
+```
+
+Handle interruption separately. Python can report exit code `130`. A terminated process may leave no JSON to parse.
+
+## Plan batches before dispatch
+
+Save one object per line as UTF-8 JSONL. This example works in both runtimes.
+
+```jsonl
+{"prompt":"An alpine lake at sunset","n":2,"out":"alpine.png","output_format":"png"}
+{"prompt":"A cobalt blue ceramic cup","n":1,"out":"cup.webp","output_format":"webp"}
+```
 
 ```bash
-imagegen-agent <command> ... --json
+imagegen-agent batch jobs.jsonl --out-dir output/batch --concurrency 2 --dry-run --json
 ```
 
-Commands:
+- Set `n` and `output_format` in each job. For portability, also set `size`, `quality` and other generation options on each row. Node.js accepts some additional batch defaults such as `--quality`.
+- Blank lines and lines starting with `#` are skipped. A failure includes one-based `job` and original `line` numbers, `error_type` and `error`. Successful results follow input order.
+- `alpine.png` with `n: 2` reserves `alpine-1.png` and `alpine-2.png`. If another job targets either path, the batch stops before sending requests. `--force` permits replacement of existing files and never resolves this conflict.
+- A malformed file, missing prompt or batch-wide output collision fails the command. An invalid job option such as `n: 0` produces a `partial` result. By default, other valid jobs may run.
+- With `--fail-fast`, a failed preflight prevents dispatch. A runtime failure stops new work and the CLI waits for in-flight requests. Skipped jobs have no result. Calculate the skipped count as `jobs - results.length - failures.length`.
+- Concurrency ranges from 1 to 25. Start small when checking a new service. The [offline examples](https://github.com/SnowSky1/universal-imagegen-agent/tree/main/examples) exercise failures without a provider.
 
-- `config`: resolved non-secret configuration.
-- `prompt`: structured prompt only; no API request.
-- `generate`: one request or variants of one request.
-- `edit`: one or more image inputs, optionally with a mask.
-- `batch`: distinct generation jobs from JSONL.
+## Resolve settings
 
-Exit codes:
+Non-secret CLI overrides take priority, followed by `IMAGEGEN_*` environment variables, the project `.env`, TOML and package defaults. Choose a TOML file with `--config` or `IMAGEGEN_CONFIG`. Otherwise the client looks for `.imagegen.toml` in the working directory.
 
-- `0`: success.
-- `1`: provider, network, download, or output failure.
-- `2`: invalid configuration or invalid user request.
-- `130`: interrupted.
+Set `IMAGEGEN_API_KEY` or configure `provider.api_key_env` to name a local environment variable. `OPENAI_API_KEY` is a compatibility fallback. Configure additional HTTP headers with `IMAGEGEN_HEADERS_JSON`. Keep credentials out of commands and logs. Check the destination base URL before using a custom provider. Remove private URLs, prompts and absolute paths from shared reports.
 
-Standard output is a single JSON object when `--json` is used. Human progress
-or error text is kept out of successful JSON output.
+## Connect a compatible endpoint
 
-## Configuration order
+Node.js uses `fetch` and Python uses the OpenAI SDK. The adapter targets `/images/generations` for JSON and `/images/edits` for multipart requests, relative to the API base. The response must contain a `data` list with the requested number of images. Each item provides valid `b64_json` or an HTTP(S) `url`. The download limit is 100 MiB per image URL.
 
-Highest to lowest priority:
+Pass provider extensions as a JSON object through `--extra-json`, JavaScript `extraBody`, Python `extra_body` or a batch job's `extra_body`. Use dedicated fields for `model`, `prompt`, `n`, `size`, `quality`, `background`, `output_format`, `output_compression` and `moderation`. Previews reserve `outputs`. Edits also reserve `image`, `images`, `mask` and `input_fidelity`.
 
-1. CLI overrides for non-secret values.
-2. `IMAGEGEN_*` environment variables and project `.env`.
-3. TOML selected by `--config`, `IMAGEGEN_CONFIG`, or `.imagegen.toml`.
-4. package defaults.
-
-Credentials are intentionally not accepted as a CLI flag. Configure
-`provider.api_key_env` in TOML and set that environment variable locally.
-`IMAGEGEN_API_KEY` is the universal direct override; `OPENAI_API_KEY` remains a
-compatibility fallback.
-
-## Generic agent policy
-
-An integrating agent should:
-
-1. run `config --json`;
-2. ask the user to configure the named environment variable if
-   `api_key_present` is false and a live call is needed;
-3. run the intended request with `--dry-run --json`;
-4. verify output paths and model;
-5. perform the live request;
-6. inspect output files;
-7. report the final paths and prompt.
-
-Never print the contents of `.env`, credential environment variables, or
-authorization headers.
-
-## Provider compatibility
-
-The current provider adapter uses the official OpenAI Python SDK with a
-configurable `base_url`. A compatible service should implement image
-generation and edit operations and return either base64 image data or image
-URLs in the standard response data list.
-
-Provider-specific request fields can be supplied through `extra_body` in the
-Python API, `--extra-json` in a one-off CLI request, or `extra_body` in a batch
-job.
+Set `IMAGEGEN_TIMEOUT` in seconds and `IMAGEGEN_MAX_RETRIES` from 0 to 20. A provider may still complete work after a timeout. Before resending a live request, check provider status or usage records and the output directory. Set `IMAGEGEN_MAX_RETRIES=0` to disable automatic retries.

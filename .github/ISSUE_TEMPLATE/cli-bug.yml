@@ -1,0 +1,44 @@
+name: CLI or library issue / 命令行或客户端问题
+description: Report a reproducible problem with a preview, installation, configuration or batch.
+title: "[CLI] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a minimal example. Omit keys, private endpoints, local paths, personal prompts and .env files.
+        请使用虚构的输入，删除密钥、私有地址、本机路径和敏感提示词。不要上传 .env 文件。
+        The skill installer in npm 0.1.2 ignores --dry-run. Use a current checkout to preview installation.
+  - type: dropdown
+    id: source
+    attributes:
+      label: Install source / 安装来源
+      options:
+        - npm or pnpm
+        - GitHub source (Node.js)
+        - GitHub source (Python)
+        - Python wheel or source archive
+        - Other or unknown
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version, runtime and OS / 版本、运行环境与系统
+      description: For a checkout, include the short commit from git rev-parse --short HEAD.
+      placeholder: "0.1.2, Node 24, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps / 复现步骤
+      description: Include the sanitized command or minimal code. For batch issues, include a few sample JSONL rows.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result / 期望与实际结果
+      description: Include exit code, status and error_type if available.
+    validations:
+      required: true

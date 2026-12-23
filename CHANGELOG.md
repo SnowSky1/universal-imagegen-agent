@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+These changes are available on GitHub `main`. The published npm package and the
+artifacts attached to the 0.1.2 release are unchanged.
+
+- Reject misplaced options and unexpected positional arguments in Node.js.
+  Quote a multiword prompt, pass edit inputs to `edit` and put batch counts
+  and formats in each JSONL job.
+- Check provider configuration, empty edit files, output paths and reserved
+  request fields during a dry run. Provider extensions can no longer replace
+  the planned model, prompt, image count or output settings.
+- Detect overlapping batch filenames before dispatch, including numbered
+  variants and runs with `--force`. Report failed jobs with original line
+  numbers and preserve in-flight outcomes under `--fail-fast`.
+- Reject malformed base64 and empty image downloads. Supply media types for
+  PNG, JPEG and WebP edit uploads in Node.js.
+- Preserve JSON output for argument errors, UTF-8 inputs and redirected
+  Windows consoles. Resolve Python project output defaults against the
+  supplied working directory.
+- Add a write-free Node.js `install-skill --dry-run` and prepare replacements
+  before moving an existing skill. **The 0.1.2 installer ignores this flag.**
+- Exercise both installed CLI entry points, local generation and editing,
+  and the [batch example](examples/README.md) in continuous integration.
+
 ## 0.1.2 — 2026-10-11
 
 - Normalize both npm `bin` paths so npm publish does not remove the CLI entries.

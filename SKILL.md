@@ -51,6 +51,11 @@ Restart or reload the host agent after installation. The installer defaults to
 `~/.codex/skills/universal-imagegen` when `CODEX_HOME` is unset. Use
 `--target` for another compatible agent's skill directory.
 
+Only the current GitHub checkout supports a write-free installation preview.
+Run `node bin/imagegen-agent.js install-skill --target ./skills --dry-run --json`
+from that checkout. The installer in npm 0.1.2 ignores `--dry-run` and may
+write files. Keep user changes before replacing an existing installation.
+
 ## Intent decision
 
 Classify the request independently along two axes:
@@ -171,8 +176,13 @@ Batch:
 imagegen-agent batch jobs.jsonl \
   --out-dir output/imagegen/batch \
   --concurrency 4 \
+  --dry-run \
   --json
 ```
+
+Give each job a distinct output filename, including any numbered variants.
+Set `n`, `output_format` and `quality` in each row for both runtimes. Review
+`results` and `failures` before removing `--dry-run` or retrying a batch.
 
 ## Transparent output
 
