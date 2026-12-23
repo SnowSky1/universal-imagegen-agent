@@ -38,6 +38,8 @@ def plan_output_paths(
 
     if not base.is_absolute():
         base = Path.cwd() / base
+    if base.name.endswith("."):
+        raise RequestError("Output filename cannot end with a period.")
     if not base.suffix:
         base = base.with_suffix(extension)
     actual_suffix = base.suffix.lower()

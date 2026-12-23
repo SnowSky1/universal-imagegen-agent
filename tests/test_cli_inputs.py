@@ -1,5 +1,7 @@
+import io
 import json
 import threading
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,37 @@ def test_bom_files_and_provider_options(capsys):
     assert payload["request"]["extra_body"] == {"seed": 42}
     assert main(["batch", "jobs.jsonl", "--out-dir", "out", "--dry-run", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["results"][0]["prompt"] == payload["prompt"]
+
+
+@pytest.mark.parametrize("encoding", ["gbk", "cp1252", "utf-8"])
+def test_redirected_json_preserves_unicode_on_success_and_failure(encoding):
+    text = "蓝瓷杯🐼"
+    for args, expected, field in [
+        (["generate", text], 0, "prompt"),
+        (["generate", "--prompt-file", f"{text}.txt"], 2, "error"),
+    ]:
+        buffer = io.BytesIO()
+        stream = io.TextIOWrapper(buffer, encoding=encoding, write_through=True)
+        with redirect_stdout(stream):
+            assert main([*args, "--dry-run", "--json"]) == expected
+        payload = json.loads(buffer.getvalue().decode("utf-8"))
+        assert text in payload[field]
+
+
+def test_batch_distinguishes_integral_numbers_and_invalid_fields(tmp_path, capsys):
+    jobs = tmp_path / "jobs.jsonl"
+    jobs.write_text(
+        '{"prompt":"Valid","n":1.0,"output_compression":5.0}\n'
+        '{"prompt":"Bad role","input_images":{}}\n'
+        '{"prompt":"Bad output","out":"item."}\n',
+        encoding="utf-8",
+    )
+    assert main(["batch", str(jobs), "--out-dir", "out", "--dry-run", "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    request = payload["results"][0]["request"]
+    assert request["n"] == 1
+    assert request["output_compression"] == 5
+    assert [failure["line"] for failure in payload["failures"]] == [2, 3]
 
 
 def test_batch_preserves_order_and_line_numbers(capsys):

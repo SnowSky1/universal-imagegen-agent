@@ -327,7 +327,11 @@ def _job_prompt_spec(job: dict[str, Any]) -> PromptSpec:
     def value(name: str) -> Any:
         return job.get(name, fields.get(name))
 
-    roles = value("input_images") or value("input_roles") or []
+    roles = value("input_images")
+    if roles is None:
+        roles = value("input_roles")
+    if roles is None:
+        roles = []
     if isinstance(roles, str):
         roles = [roles]
     if not isinstance(roles, list):
@@ -370,6 +374,9 @@ def _batch_request(
             raise RequestError("n must be an integer.") from exc
     if not isinstance(count, int) or isinstance(count, bool):
         raise RequestError("n must be an integer.")
+    compression = job.get("output_compression")
+    if isinstance(compression, float) and compression.is_integer():
+        compression = int(compression)
     output_format = str(
         job.get("output_format") or job.get("format") or settings.output_format
     ).lower()
@@ -390,7 +397,7 @@ def _batch_request(
         quality=job.get("quality"),
         background=job.get("background"),
         output_format=output_format,
-        output_compression=job.get("output_compression"),
+        output_compression=compression,
         moderation=job.get("moderation"),
         force=force or bool(job.get("force", False)),
         extra_body=extra if extra is not None else {},
@@ -494,14 +501,15 @@ def _emit_result(result: OperationResult, *, json_output: bool) -> None:
 
 
 def _emit(payload: dict[str, Any], *, json_output: bool) -> None:
-    if json_output:
-        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
-        return
-    if "configuration" in payload:
+    if not json_output and "configuration" in payload:
         for key, value in payload["configuration"].items():
             print(f"{key}: {value}")
         return
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    # Redirected Windows consoles may use legacy encodings. JSON escapes
+    # preserve the original text for consumers, even for non-BMP characters.
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    escape = encoding.lower() not in {"utf-8", "utf8"}
+    print(json.dumps(payload, ensure_ascii=escape, indent=2, sort_keys=json_output))
 
 
 def _wants_json(argv: Sequence[str]) -> bool:
@@ -529,18 +537,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _emit_error(exc: Exception, *, json_output: bool, exit_code: int) -> int:
     if json_output:
-        print(
-            json.dumps(
-                {
-                    "status": "error",
-                    "error": str(exc),
-                    "error_type": exc.__class__.__name__,
-                    "exit_code": exit_code,
-                },
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-            )
+        _emit(
+            {
+                "status": "error",
+                "error": str(exc),
+                "error_type": exc.__class__.__name__,
+                "exit_code": exit_code,
+            },
+            json_output=True,
         )
     else:
         print(f"Error: {exc}", file=sys.stderr)
