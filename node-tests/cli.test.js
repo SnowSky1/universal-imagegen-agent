@@ -12,6 +12,9 @@ const cli = fileURLToPath(new URL("../bin/imagegen-agent.js", import.meta.url));
 const cases = JSON.parse(
   await readFile(new URL("../test-fixtures/cli-inputs.json", import.meta.url), "utf8"),
 );
+const configCases = JSON.parse(
+  await readFile(new URL("../test-fixtures/config-inputs.json", import.meta.url), "utf8"),
+);
 
 async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), "imagegen-cli-"));
@@ -51,6 +54,30 @@ for (const scenario of cases) {
     assert.ok(payload.error.toLowerCase().includes(scenario.contains.toLowerCase()), payload.error);
   });
 }
+
+for (const scenario of configCases) {
+  test(`CLI reports a JSON configuration error for ${scenario.name}`, async (t) => {
+    const directory = await workspace(t);
+    if (scenario.toml) await writeFile(join(directory, ".imagegen.toml"), scenario.toml);
+    const result = run(directory, "config", ...(scenario.args ?? []), "--json");
+    assert.equal(result.status, 2, result.stdout || result.stderr);
+    assert.equal(result.stderr, "");
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.error_type, "ConfigError");
+    assert.equal(payload.exit_code, 2);
+    assert.ok(payload.error.toLowerCase().includes(scenario.field), payload.error);
+  });
+}
+
+test("UTF-8 BOM configuration is usable with a local endpoint", async (t) => {
+  const directory = await workspace(t);
+  await writeFile(join(directory, ".imagegen.toml"), '\uFEFF[defaults]\nquality = "high"');
+  const result = run(directory, "config", "--base-url", "http://127.0.0.1:8000/v1/", "--json");
+  assert.equal(result.status, 0, result.stderr);
+  const { configuration } = JSON.parse(result.stdout);
+  assert.equal(configuration.quality, "high");
+  assert.equal(configuration.base_url, "http://127.0.0.1:8000/v1");
+});
 
 test("UTF-8 BOM files and provider-specific options survive dry-run", async (t) => {
   const directory = await workspace(t);

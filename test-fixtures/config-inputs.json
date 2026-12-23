@@ -1,0 +1,13 @@
+[
+  { "name": "blank model", "args": ["--model", "   "], "field": "model" },
+  { "name": "empty model override", "args": ["--model="], "field": "model" },
+  { "name": "empty endpoint override", "args": ["--base-url="], "field": "base_url" },
+  { "name": "invalid endpoint host", "args": ["--base-url", "https://not a host/v1"], "field": "base_url" },
+  { "name": "invalid endpoint port", "args": ["--base-url", "http://localhost:wrong/v1"], "field": "base_url" },
+  { "name": "invalid file encoding", "args": ["--config", "invalid.txt"], "field": "utf-8" },
+  { "name": "provider is not a table", "toml": "provider = \"ignored\"", "field": "provider" },
+  { "name": "fractional concurrency", "toml": "[defaults]\nconcurrency = 1.5", "field": "concurrency" },
+  { "name": "invalid output directory", "toml": "[defaults]\noutput_dir = 5", "field": "output_dir" },
+  { "name": "boolean retry count", "toml": "[provider]\nmax_retries = true", "field": "max_retries" },
+  { "name": "non-finite timeout", "toml": "[provider]\ntimeout_seconds = nan", "field": "timeout_seconds" }
+]

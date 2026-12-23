@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -72,6 +74,8 @@ class Settings:
 
 
 def _as_int(value: Any, name: str) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise ConfigError(f"{name} must be an integer.")
     try:
         return int(value)
     except (TypeError, ValueError) as exc:
@@ -79,10 +83,15 @@ def _as_int(value: Any, name: str) -> int:
 
 
 def _as_float(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ConfigError(f"{name} must be a number.")
     try:
-        return float(value)
-    except (TypeError, ValueError) as exc:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ConfigError(f"{name} must be a number.") from exc
+    if not math.isfinite(result):
+        raise ConfigError(f"{name} must be a finite number.")
+    return result
 
 
 def _json_object(value: str, name: str) -> dict[str, Any]:
@@ -101,8 +110,8 @@ def _read_config(path: Path | None) -> dict[str, Any]:
     if not path.exists():
         raise ConfigError(f"Configuration file not found: {path}")
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"Could not read configuration file {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ConfigError("Configuration root must be a TOML table.")
@@ -146,8 +155,13 @@ def _merge_headers(
 def _validate_settings(settings: Settings) -> None:
     if settings.provider_name != "openai-compatible":
         raise ConfigError("Only provider.name='openai-compatible' is currently implemented.")
-    if not settings.base_url.startswith(("https://", "http://")):
-        raise ConfigError("base_url must start with https:// or http://.")
+    try:
+        endpoint = urlsplit(settings.base_url)
+        valid = endpoint.scheme in {"http", "https"} and endpoint.hostname and endpoint.port != 0
+    except ValueError:
+        valid = False
+    if not valid or any(char.isspace() for char in settings.base_url):
+        raise ConfigError("base_url must be a valid HTTP or HTTPS endpoint.")
     if not settings.api_key_env.strip():
         raise ConfigError("api_key_env cannot be empty.")
     if not settings.model.strip():
@@ -174,7 +188,10 @@ def load_settings(
 
     if environ is None:
         if load_project_dotenv:
-            load_dotenv(working_dir / ".env", override=False)
+            try:
+                load_dotenv(working_dir / ".env", override=False, encoding="utf-8-sig")
+            except (OSError, UnicodeError) as exc:
+                raise ConfigError("Project .env must be a readable UTF-8 file.") from exc
         env: Mapping[str, str] = os.environ
     else:
         env = environ
@@ -184,10 +201,15 @@ def load_settings(
     provider = _get_table(config, "provider")
     defaults = _get_table(config, "defaults")
 
-    api_key_env = str(
+    api_key_env = (
         env.get("IMAGEGEN_API_KEY_ENV") or provider.get("api_key_env") or "IMAGEGEN_API_KEY"
     )
+    if not isinstance(api_key_env, str):
+        raise ConfigError("api_key_env must be a non-empty string.")
     api_key = env.get("IMAGEGEN_API_KEY") or env.get(api_key_env) or env.get("OPENAI_API_KEY")
+    output_dir = env.get("IMAGEGEN_OUTPUT_DIR") or defaults.get("output_dir") or DEFAULT_OUTPUT_DIR
+    if not isinstance(output_dir, str):
+        raise ConfigError("output_dir must be a string.")
 
     settings = Settings(
         provider_name=str(provider.get("name", "openai-compatible")),
@@ -217,9 +239,7 @@ def load_settings(
         output_format=str(
             env.get("IMAGEGEN_OUTPUT_FORMAT") or defaults.get("output_format") or "png"
         ).lower(),
-        output_dir=Path(
-            env.get("IMAGEGEN_OUTPUT_DIR") or defaults.get("output_dir") or DEFAULT_OUTPUT_DIR
-        ),
+        output_dir=Path(output_dir),
         concurrency=_as_int(
             env.get("IMAGEGEN_CONCURRENCY") or defaults.get("concurrency", 4),
             "concurrency",
@@ -229,5 +249,7 @@ def load_settings(
 
     if overrides:
         settings = settings.with_overrides(**dict(overrides))
+    if cwd is not None and not settings.output_dir.is_absolute():
+        settings = replace(settings, output_dir=working_dir / settings.output_dir)
     _validate_settings(settings)
     return settings

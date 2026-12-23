@@ -10,11 +10,9 @@ from universal_imagegen.cli import main
 from universal_imagegen.errors import ProviderError
 from universal_imagegen.provider import OpenAICompatibleProvider
 
-CASES = json.loads(
-    (Path(__file__).resolve().parents[1] / "test-fixtures" / "cli-inputs.json").read_text(
-        encoding="utf-8"
-    )
-)
+FIXTURES = Path(__file__).resolve().parents[1] / "test-fixtures"
+CASES = json.loads((FIXTURES / "cli-inputs.json").read_text(encoding="utf-8"))
+CONFIG_CASES = json.loads((FIXTURES / "config-inputs.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +41,27 @@ def test_json_request_error(scenario, capsys):
     assert payload["error_type"] == "RequestError"
     assert payload["exit_code"] == 2
     assert scenario["contains"].lower() in payload["error"].lower()
+
+
+@pytest.mark.parametrize("scenario", CONFIG_CASES, ids=lambda case: case["name"])
+def test_json_config_error(scenario, tmp_path, capsys):
+    if "toml" in scenario:
+        (tmp_path / ".imagegen.toml").write_text(scenario["toml"], encoding="utf-8")
+    assert main(["config", *scenario.get("args", []), "--json"]) == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["error_type"] == "ConfigError"
+    assert payload["exit_code"] == 2
+    assert scenario["field"] in payload["error"].lower()
+
+
+def test_utf8_bom_config_with_local_endpoint(tmp_path, capsys):
+    (tmp_path / ".imagegen.toml").write_text('[defaults]\nquality = "high"', encoding="utf-8-sig")
+    assert main(["config", "--base-url", "http://127.0.0.1:8000/v1/", "--json"]) == 0
+    config = json.loads(capsys.readouterr().out)["configuration"]
+    assert config["quality"] == "high"
+    assert config["base_url"] == "http://127.0.0.1:8000/v1"
 
 
 def test_bom_files_and_provider_options(capsys):
@@ -87,7 +106,7 @@ def test_batch_distinguishes_integral_numbers_and_invalid_fields(tmp_path, capsy
 
 
 def test_batch_preserves_order_and_line_numbers(capsys):
-    fixture = Path(__file__).resolve().parents[1] / "test-fixtures" / "batch-inputs.jsonl"
+    fixture = FIXTURES / "batch-inputs.jsonl"
     assert main(["batch", str(fixture), "--out-dir", "out", "--dry-run", "--json"]) == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "partial"

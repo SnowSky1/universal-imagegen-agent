@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from universal_imagegen import GenerateRequest, ImageGenClient
 from universal_imagegen.config import DEFAULT_MODEL, ConfigError, load_settings
 
 
@@ -81,3 +82,10 @@ def test_invalid_base_url_is_rejected(tmp_path: Path) -> None:
             environ={"IMAGEGEN_BASE_URL": "file:///tmp/api"},
             load_project_dotenv=False,
         )
+
+
+def test_explicit_working_directory_anchors_default_outputs(tmp_path: Path) -> None:
+    settings = load_settings(cwd=tmp_path, environ={}, overrides={"output_dir": "artifacts"})
+    preview = ImageGenClient(settings).generate(GenerateRequest(prompt="A mug"), dry_run=True)
+    assert preview.outputs == (str((tmp_path / "artifacts" / "output.png").resolve()),)
+    assert not (tmp_path / "artifacts").exists()

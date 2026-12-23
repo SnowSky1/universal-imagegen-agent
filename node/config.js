@@ -54,8 +54,24 @@ function parseHeaders(value, name) {
   }
 }
 
+function table(config, name) {
+  const value = config[name] ?? {};
+  if (typeof value !== "object" || Array.isArray(value) || value instanceof Date) {
+    throw new ConfigError(`[${name}] must be a TOML table.`);
+  }
+  return value;
+}
+
+async function readConfigText(path) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
+  } catch {
+    throw new ConfigError(`Configuration must be a readable UTF-8 file: ${path}`);
+  }
+}
+
 function integer(value, fallback, name) {
-  const result = value === undefined || value === "" ? fallback : Number(value);
+  const result = number(value, fallback, name);
   if (!Number.isInteger(result)) {
     throw new ConfigError(`${name} must be an integer.`);
   }
@@ -63,7 +79,8 @@ function integer(value, fallback, name) {
 }
 
 function number(value, fallback, name) {
-  const result = value === undefined || value === "" ? fallback : Number(value);
+  if (value === undefined || value === "") return fallback;
+  const result = typeof value === "string" ? Number(value) : value;
   if (!Number.isFinite(result)) {
     throw new ConfigError(`${name} must be a number.`);
   }
@@ -76,10 +93,24 @@ function validate(settings) {
       "Only provider.name='openai-compatible' is currently implemented.",
     );
   }
-  if (!/^https?:\/\//u.test(settings.baseUrl)) {
-    throw new ConfigError("base_url must start with https:// or http://.");
+  let endpoint;
+  try {
+    endpoint = new URL(settings.baseUrl);
+  } catch {
+    throw new ConfigError("base_url must be a valid HTTP or HTTPS endpoint.");
   }
-  if (!settings.model) throw new ConfigError("model cannot be empty.");
+  if (
+    !/^https?:\/\/[^/]/iu.test(settings.baseUrl) ||
+    /\s/u.test(settings.baseUrl) ||
+    !endpoint.hostname ||
+    endpoint.port === "0"
+  ) {
+    throw new ConfigError("base_url must be a valid HTTP or HTTPS endpoint.");
+  }
+  if (!settings.model.trim()) throw new ConfigError("model cannot be empty.");
+  if (typeof settings.apiKeyEnv !== "string" || !settings.apiKeyEnv.trim()) {
+    throw new ConfigError("api_key_env must be a non-empty string.");
+  }
   if (settings.timeoutSeconds <= 0) {
     throw new ConfigError("timeout_seconds must be greater than zero.");
   }
@@ -104,7 +135,7 @@ export async function loadSettings({
   const environment = { ...environ };
   const dotenvPath = resolve(cwd, ".env");
   if (loadProjectDotenv && (await exists(dotenvPath))) {
-    const values = parseDotenv(await readFile(dotenvPath, "utf8"));
+    const values = parseDotenv(await readConfigText(dotenvPath));
     for (const [key, value] of Object.entries(values)) {
       if (environment[key] === undefined) environment[key] = value;
     }
@@ -122,8 +153,9 @@ export async function loadSettings({
     if (!(await exists(resolvedConfigPath))) {
       throw new ConfigError(`Configuration file not found: ${resolvedConfigPath}`);
     }
+    const contents = await readConfigText(resolvedConfigPath);
     try {
-      config = parseToml(await readFile(resolvedConfigPath, "utf8"));
+      config = parseToml(contents);
     } catch (error) {
       throw new ConfigError(
         `Could not parse configuration file ${resolvedConfigPath}: ${error.message}`,
@@ -131,21 +163,29 @@ export async function loadSettings({
     }
   }
 
-  const provider = config.provider || {};
-  const defaults = config.defaults || {};
+  const provider = table(config, "provider");
+  const defaults = table(config, "defaults");
+  const outputDir =
+    overrides.outputDir ||
+    environment.IMAGEGEN_OUTPUT_DIR ||
+    defaults.output_dir ||
+    "output/imagegen";
+  if (typeof outputDir !== "string") {
+    throw new ConfigError("output_dir must be a string.");
+  }
   const apiKeyEnv =
     environment.IMAGEGEN_API_KEY_ENV ||
     provider.api_key_env ||
     "IMAGEGEN_API_KEY";
 
   const settings = {
-    provider: provider.name || "openai-compatible",
+    provider: provider.name ?? "openai-compatible",
     baseUrl: String(
-      overrides.baseUrl ||
-        environment.IMAGEGEN_BASE_URL ||
-        provider.base_url ||
-        environment.OPENAI_BASE_URL ||
-        DEFAULT_BASE_URL,
+      overrides.baseUrl ??
+        (environment.IMAGEGEN_BASE_URL ||
+          provider.base_url ||
+          environment.OPENAI_BASE_URL ||
+          DEFAULT_BASE_URL),
     ).replace(/\/+$/u, ""),
     apiKeyEnv,
     apiKey:
@@ -153,10 +193,7 @@ export async function loadSettings({
       environment[apiKeyEnv] ||
       environment.OPENAI_API_KEY,
     model: String(
-      overrides.model ||
-        environment.IMAGEGEN_MODEL ||
-        provider.model ||
-        DEFAULT_MODEL,
+      overrides.model ?? (environment.IMAGEGEN_MODEL || provider.model || DEFAULT_MODEL),
     ),
     timeoutSeconds: number(
       environment.IMAGEGEN_TIMEOUT ?? provider.timeout_seconds,
@@ -184,13 +221,7 @@ export async function loadSettings({
         defaults.output_format ||
         "png",
     ).toLowerCase(),
-    outputDir: resolve(
-      cwd,
-      overrides.outputDir ||
-        environment.IMAGEGEN_OUTPUT_DIR ||
-        defaults.output_dir ||
-        "output/imagegen",
-    ),
+    outputDir: resolve(cwd, outputDir),
     concurrency: integer(
       environment.IMAGEGEN_CONCURRENCY ?? defaults.concurrency,
       4,
