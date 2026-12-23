@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,6 +72,36 @@ test("skill installation reports its destination and restart instructions", asyn
   assert.ok(result.stdout.includes(join(directory, "skills", "universal-imagegen")));
   assert.match(result.stdout, /restart/iu);
   assert.doesNotMatch(result.stdout, /undefined/u);
+});
+
+test("skill dry-run never creates a missing parent or replaces an existing skill", async (t) => {
+  const directory = await workspace(t);
+  const parent = join(directory, "missing");
+  const target = join(parent, "skills");
+  const destination = join(target, "universal-imagegen");
+  const args = ["install-skill", "--target", target, "--dry-run", "--json"];
+  const expected = {
+    status: "dry-run",
+    operation: "install-skill",
+    destination,
+    restart_required: false,
+  };
+  const preview = run(directory, ...args);
+  assert.equal(preview.status, 0);
+  assert.deepEqual(JSON.parse(preview.stdout), expected);
+  await assert.rejects(access(parent), { code: "ENOENT" });
+
+  await mkdir(destination, { recursive: true });
+  const marker = join(destination, "personal.txt");
+  await writeFile(marker, "unchanged");
+  const conflict = run(directory, ...args);
+  assert.equal(conflict.status, 2);
+  assert.match(JSON.parse(conflict.stdout).error, /already exists/u);
+  const replacement = run(directory, ...args, "--force");
+  assert.equal(replacement.status, 0);
+  assert.deepEqual(JSON.parse(replacement.stdout), expected);
+  assert.deepEqual(await readdir(destination), ["personal.txt"]);
+  assert.equal(await readFile(marker, "utf8"), "unchanged");
 });
 
 test("human batch output shows paths, line numbers, and skipped jobs", async (t) => {

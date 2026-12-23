@@ -233,7 +233,7 @@ Usage:
   imagegen-agent generate <request> [options]
   imagegen-agent edit --image <path> --prompt <request> [options]
   imagegen-agent batch <jobs.jsonl> --out-dir <directory> [options]
-  imagegen-agent install-skill [--target <skills-directory>] [--force]
+  imagegen-agent install-skill [--target <skills-directory>] [--force] [--dry-run]
 
 Examples:
   imagegen-agent config --json
@@ -486,17 +486,19 @@ async function dispatch(command, options, positional) {
     return exitCode;
   }
   if (command === "install-skill") {
+    const dryRun = Boolean(options.dryRun);
     const destination = await installSkill({
       target: options.target,
       force: Boolean(options.force),
+      dryRun,
       name: options.name,
     });
     emit(
       {
-        status: "ok",
+        status: dryRun ? "dry-run" : "ok",
         operation: "install-skill",
         destination,
-        restart_required: true,
+        restart_required: !dryRun,
       },
       options.json,
     );

@@ -41,16 +41,19 @@ function defaultSkillsRoot() {
 export async function installSkill({
   target,
   force = false,
+  dryRun = false,
   name = "universal-imagegen",
 } = {}) {
   const root = resolve(target || defaultSkillsRoot());
   const destination = join(root, name);
-  if (await exists(destination)) {
-    if (!force) {
-      throw new RequestError(
-        `Skill already exists: ${destination} (use --force to replace it)`,
-      );
-    }
+  const installed = await exists(destination);
+  if (installed && !force) {
+    throw new RequestError(
+      `Skill already exists: ${destination} (use --force to replace it)`,
+    );
+  }
+  if (dryRun) return destination;
+  if (installed) {
     await rm(destination, { recursive: true, force: true });
   }
 
