@@ -1,11 +1,10 @@
-import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 
 import { ImageGenClient } from "./client.js";
 import { loadSettings, publicSettings } from "./config.js";
 import { ImageGenError, RequestError } from "./errors.js";
 import { installSkill } from "./install-skill.js";
-import { buildPrompt, readPrompt } from "./prompting.js";
+import { buildPrompt, readInputFile, readPrompt } from "./prompting.js";
 import { VERSION } from "./version.js";
 
 const VALUE_OPTIONS = new Set([
@@ -179,10 +178,32 @@ function humanResult(result) {
   const lines = [
     `Status: ${result.status}`,
     `Operation: ${result.operation}`,
-    `Provider: ${result.provider}`,
-    `Model: ${result.model}`,
   ];
-  for (const output of result.outputs || []) lines.push(`Output: ${output}`);
+  if (result.operation === "install-skill") {
+    lines.push(`Destination: ${result.destination}`);
+    if (result.restart_required) {
+      lines.push("Restart or reload your agent to use the skill.");
+    }
+    return lines.join("\n");
+  }
+  if (result.operation === "batch") {
+    const { jobs, results, failures } = result;
+    const skipped = jobs - results.length - failures.length;
+    lines.push(
+      `Jobs: ${jobs} (${results.length} succeeded, ${failures.length} failed, ${skipped} skipped)`,
+    );
+    for (const job of results) {
+      for (const output of job.outputs) lines.push(`Output: ${output}`);
+    }
+    for (const failure of failures) {
+      lines.push(
+        `Job ${failure.job} (line ${failure.line}): ${failure.error_type}: ${failure.error}`,
+      );
+    }
+    return lines.join("\n");
+  }
+  lines.push(`Provider: ${result.provider}`, `Model: ${result.model}`);
+  for (const output of result.outputs) lines.push(`Output: ${output}`);
   if (result.elapsed_seconds !== null && result.elapsed_seconds !== undefined) {
     lines.push(`Elapsed: ${result.elapsed_seconds.toFixed(3)}s`);
   }
@@ -226,7 +247,7 @@ Run through npm/pnpm without installing:
 
 async function readBatch(path) {
   const jobs = [];
-  const lines = (await readFile(resolve(path), "utf8")).split(/\r?\n/u);
+  const lines = (await readInputFile(path, "Batch input")).split(/\r?\n/u);
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index].trim();
     if (!line || line.startsWith("#")) continue;

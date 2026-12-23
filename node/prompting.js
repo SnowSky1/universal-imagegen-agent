@@ -2,11 +2,23 @@ import { readFile } from "node:fs/promises";
 
 import { RequestError } from "./errors.js";
 
+export async function readInputFile(path, label) {
+  try {
+    const bytes = await readFile(path);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      throw new RequestError(`${label} not found: ${path}`);
+    }
+    throw new RequestError(`${label} must be a readable UTF-8 file: ${path}`);
+  }
+}
+
 export async function readPrompt(prompt, promptFile) {
   if (prompt && promptFile) {
     throw new RequestError("Use a prompt argument or --prompt-file, not both.");
   }
-  const value = promptFile ? await readFile(promptFile, "utf8") : prompt;
+  const value = promptFile ? await readInputFile(promptFile, "Prompt file") : prompt;
   if (!value?.trim()) throw new RequestError("A non-empty prompt is required.");
   return value.trim();
 }

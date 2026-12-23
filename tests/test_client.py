@@ -109,3 +109,16 @@ def test_transparency_requires_alpha_capable_format(tmp_path: Path) -> None:
             ),
             dry_run=True,
         )
+
+
+@pytest.mark.parametrize("extra", [{"n": 3}, {"prompt": "other"}, {"output_format": "jpeg"}, []])
+def test_extra_body_cannot_replace_request_fields(tmp_path: Path, extra) -> None:
+    source = tmp_path / "source.png"
+    source.write_bytes(b"source")
+    provider = FakeProvider()
+    client = ImageGenClient(settings(tmp_path), provider=provider)
+    with pytest.raises(RequestError, match="extra_body"):
+        client.generate(GenerateRequest(prompt="A mug", extra_body=extra))
+    with pytest.raises(RequestError, match="extra_body"):
+        client.edit(EditRequest(prompt="A mug", images=(source,), extra_body=extra))
+    assert provider.payloads == []

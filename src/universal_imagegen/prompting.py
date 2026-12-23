@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from .errors import RequestError
 from .models import PromptSpec
+
+
+def read_input_file(path: str | Path, label: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8-sig")
+    except FileNotFoundError as exc:
+        raise RequestError(f"{label} not found: {path}") from exc
+    except (OSError, UnicodeError) as exc:
+        raise RequestError(f"{label} must be a readable UTF-8 file: {path}") from exc
 
 
 def read_prompt(prompt: str | None, prompt_file: str | None) -> str:
     if prompt and prompt_file:
         raise RequestError("Use a prompt argument or --prompt-file, not both.")
     if prompt_file:
-        from pathlib import Path
-
-        path = Path(prompt_file)
-        if not path.exists():
-            raise RequestError(f"Prompt file not found: {path}")
-        prompt = path.read_text(encoding="utf-8")
+        prompt = read_input_file(prompt_file, "Prompt file")
     value = (prompt or "").strip()
     if not value:
         raise RequestError("A non-empty prompt is required.")

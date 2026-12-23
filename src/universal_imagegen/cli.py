@@ -7,14 +7,21 @@ import sys
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from . import __version__
 from .client import ImageGenClient
 from .config import Settings, load_settings
 from .errors import ConfigError, ImageGenError, ProviderError, RequestError
 from .models import EditRequest, GenerateRequest, OperationResult, PromptSpec
-from .prompting import build_prompt, read_prompt
+from .prompting import build_prompt, read_input_file, read_prompt
+
+
+class _JsonArgumentParser(argparse.ArgumentParser):
+    """Keep parsing failures in the same JSON envelope as request failures."""
+
+    def error(self, message: str) -> NoReturn:
+        raise RequestError(message)
 
 
 def _config_parent() -> argparse.ArgumentParser:
@@ -84,8 +91,9 @@ def _add_request_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dry-run", action="store_true")
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def build_parser(*, json_output: bool = False) -> argparse.ArgumentParser:
+    parser_type = _JsonArgumentParser if json_output else argparse.ArgumentParser
+    parser = parser_type(
         prog="imagegen-agent",
         description="Provider-configurable image generation for general-purpose AI agents.",
     )
@@ -261,14 +269,8 @@ def _handle_edit(args: argparse.Namespace) -> int:
 
 
 def _read_batch_jobs(path: str | Path) -> list[dict[str, Any]]:
-    input_path = Path(path)
-    if not input_path.exists():
-        raise RequestError(f"Batch input not found: {input_path}")
     jobs: list[dict[str, Any]] = []
-    for line_number, raw in enumerate(
-        input_path.read_text(encoding="utf-8").splitlines(),
-        start=1,
-    ):
+    for line_number, raw in enumerate(read_input_file(path, "Batch input").splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -380,7 +382,7 @@ def _batch_request(
 
 def _handle_batch(args: argparse.Namespace) -> int:
     settings = _settings_from_args(args)
-    concurrency = args.concurrency or settings.concurrency
+    concurrency = settings.concurrency if args.concurrency is None else args.concurrency
     if concurrency < 1 or concurrency > 25:
         raise RequestError("concurrency must be between 1 and 25.")
     jobs = _read_batch_jobs(args.input)
@@ -468,7 +470,7 @@ def _wants_json(argv: Sequence[str]) -> bool:
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(argv) if argv is not None else sys.argv[1:]
     json_output = _wants_json(arguments)
-    parser = build_parser()
+    parser = build_parser(json_output=json_output)
     try:
         args = parser.parse_args(arguments)
         return int(args.handler(args))

@@ -1,0 +1,11 @@
+[
+  { "name": "missing batch", "args": ["batch", "missing.jsonl", "--out-dir", "out"], "contains": "not found" },
+  { "name": "missing prompt", "args": ["generate", "--prompt-file", "missing.txt"], "contains": "not found" },
+  { "name": "bad encoding", "args": ["generate", "--prompt-file", "invalid.txt"], "contains": "UTF-8" },
+  { "name": "invalid batch bytes", "args": ["batch", "invalid.txt", "--out-dir", "out"], "contains": "UTF-8" },
+  { "name": "invalid count", "args": ["generate", "A mug", "--n", "1.5"], "contains": "int" },
+  { "name": "missing edit image", "args": ["edit", "--prompt", "New sky"], "contains": "image" },
+  { "name": "zero concurrency", "args": ["batch", "jobs.jsonl", "--out-dir", "out", "--concurrency", "0"], "contains": "concurrency" },
+  { "name": "generation overrides", "args": ["generate", "A mug", "--n", "1", "--extra-json", "{\"n\":3,\"model\":\"other\"}"], "contains": "model, n" },
+  { "name": "edit overrides", "args": ["edit", "--image", "input.png", "--prompt", "New sky", "--extra-json", "{\"mask\":\"other.png\"}"], "contains": "mask" }
+]

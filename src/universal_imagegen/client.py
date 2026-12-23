@@ -17,6 +17,19 @@ from .prompting import build_prompt
 from .provider import OpenAICompatibleProvider
 
 MAX_INPUT_BYTES = 50 * 1024 * 1024
+REQUEST_FIELDS = {
+    "model",
+    "prompt",
+    "n",
+    "size",
+    "quality",
+    "background",
+    "output_format",
+    "output_compression",
+    "moderation",
+    "outputs",
+}
+EDIT_FIELDS = {"image", "images", "mask", "input_fidelity"}
 
 
 def _without_none(payload: dict[str, Any]) -> dict[str, Any]:
@@ -41,7 +54,16 @@ def _validate_common(
         raise RequestError("output_compression must be between 0 and 100.")
 
 
-def _extra_body(value: dict[str, Any]) -> dict[str, Any] | None:
+def _extra_body(value: dict[str, Any], *, edit: bool = False) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        raise RequestError("extra_body must be an object.")
+    reserved = REQUEST_FIELDS | EDIT_FIELDS if edit else REQUEST_FIELDS
+    conflicts = reserved.intersection(value)
+    if conflicts:
+        names = ", ".join(sorted(conflicts))
+        raise RequestError(
+            f"extra_body cannot override request fields: {names}. Use the dedicated options."
+        )
     return dict(value) if value else None
 
 
@@ -171,7 +193,7 @@ class ImageGenClient:
                 "output_compression": request.output_compression,
                 "input_fidelity": request.input_fidelity,
                 "moderation": request.moderation,
-                "extra_body": _extra_body(request.extra_body),
+                "extra_body": _extra_body(request.extra_body, edit=True),
             }
         )
         preview = _request_preview(payload, outputs)

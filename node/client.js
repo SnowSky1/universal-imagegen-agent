@@ -21,6 +21,26 @@ import { buildPrompt } from "./prompting.js";
 const MAX_INPUT_BYTES = 50 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const FORMATS = new Set(["png", "jpeg", "jpg", "webp"]);
+const REQUEST_FIELDS = new Set([
+  "model", "prompt", "n", "size", "quality", "background",
+  "output_format", "output_compression", "moderation", "outputs",
+]);
+const EDIT_FIELDS = new Set(["image", "images", "mask", "input_fidelity"]);
+
+function extraFields(value = {}, edit = false) {
+  if (!value || Array.isArray(value) || typeof value !== "object") {
+    throw new RequestError("extra_body must be an object.");
+  }
+  const conflicts = Object.keys(value).filter(
+    (key) => REQUEST_FIELDS.has(key) || (edit && EDIT_FIELDS.has(key)),
+  );
+  if (conflicts.length) {
+    throw new RequestError(
+      `extra_body cannot override request fields: ${conflicts.sort().join(", ")}. Use the dedicated options.`,
+    );
+  }
+  return value;
+}
 
 async function exists(path) {
   try {
@@ -301,7 +321,7 @@ export class ImageGenClient {
       output_format: outputFormat,
       output_compression: request.outputCompression,
       moderation: request.moderation,
-      ...(request.extraBody || {}),
+      ...extraFields(request.extraBody),
     });
     const preview = { ...payload, outputs };
     if (dryRun) {
@@ -394,7 +414,7 @@ export class ImageGenClient {
       output_compression: request.outputCompression,
       input_fidelity: request.inputFidelity,
       moderation: request.moderation,
-      ...(request.extraBody || {}),
+      ...extraFields(request.extraBody, true),
     });
     const preview = {
       ...fields,

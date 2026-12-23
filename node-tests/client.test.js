@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { ImageGenClient } from "../node/client.js";
+import { RequestError } from "../node/errors.js";
 
 async function fakeApi() {
   const records = [];
@@ -68,6 +69,25 @@ function settings(baseUrl, outputDir) {
     concurrency: 2,
   };
 }
+
+test("provider extensions cannot change a planned request before network I/O", async (t) => {
+  const api = await fakeApi();
+  t.after(() => api.close());
+  const directory = await mkdtemp(join(tmpdir(), "imagegen-extra-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, "source.png");
+  await writeFile(source, "source");
+  const client = new ImageGenClient(settings(api.baseUrl, directory));
+  for (const operation of ["generate", "edit"]) {
+    for (const extraBody of [{ n: 3 }, { prompt: "other" }, { output_format: "jpeg" }, []]) {
+      await assert.rejects(
+        client[operation]({ prompt: "A mug", images: [source], extraBody }),
+        RequestError,
+      );
+    }
+  }
+  assert.equal(api.records.length, 0);
+});
 
 test("generate calls a custom compatible endpoint and writes base64 output", async () => {
   const api = await fakeApi();
