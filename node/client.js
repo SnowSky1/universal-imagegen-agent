@@ -21,6 +21,12 @@ import { buildPrompt } from "./prompting.js";
 const MAX_INPUT_BYTES = 50 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const FORMATS = new Set(["png", "jpeg", "jpg", "webp"]);
+const IMAGE_TYPES = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".webp", "image/webp"],
+]);
 const REQUEST_FIELDS = new Set([
   "model", "prompt", "n", "size", "quality", "background",
   "output_format", "output_compression", "moderation", "outputs",
@@ -156,6 +162,11 @@ async function validateInput(raw, label) {
   return path;
 }
 
+async function appendImage(form, field, path) {
+  const type = IMAGE_TYPES.get(extname(path).toLowerCase()) || "application/octet-stream";
+  form.append(field, new Blob([await readFile(path)], { type }), basename(path));
+}
+
 async function decodeResponse(response) {
   if (!response?.data || !Array.isArray(response.data)) {
     throw new OutputError("Provider response did not contain a data list.");
@@ -163,12 +174,21 @@ async function decodeResponse(response) {
   const images = [];
   const revisedPrompts = [];
   for (const [index, item] of response.data.entries()) {
-    if (item.revised_prompt) revisedPrompts.push(String(item.revised_prompt));
-    if (item.b64_json) {
-      images.push(Buffer.from(item.b64_json, "base64"));
+    if (item?.revised_prompt) revisedPrompts.push(String(item.revised_prompt));
+    if (item?.b64_json) {
+      const encoded = item.b64_json;
+      // Buffer.from silently ignores invalid characters and incomplete groups.
+      if (
+        typeof encoded !== "string" ||
+        encoded.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)
+      ) {
+        throw new OutputError(`Provider returned invalid base64 for image ${index + 1}.`);
+      }
+      images.push(Buffer.from(encoded, "base64"));
       continue;
     }
-    if (item.url) {
+    if (item?.url) {
       images.push(await downloadImage(String(item.url)));
       continue;
     }
@@ -184,26 +204,32 @@ async function downloadImage(url) {
   if (!/^https?:\/\//u.test(url)) {
     throw new OutputError("Provider returned an unsupported image URL.");
   }
-  let response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (!response.ok) {
+      throw new OutputError(
+        `Could not download provider image: HTTP ${response.status}`,
+      );
+    }
+    if (Number(response.headers.get("content-length")) > MAX_DOWNLOAD_BYTES) {
+      await response.body?.cancel();
+      throw new OutputError("Provider image download exceeds 100MB.");
+    }
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of response.body ?? []) {
+      length += chunk.byteLength;
+      if (length > MAX_DOWNLOAD_BYTES) {
+        throw new OutputError("Provider image download exceeds 100MB.");
+      }
+      chunks.push(chunk);
+    }
+    if (!length) throw new OutputError("Provider image download was empty.");
+    return Buffer.concat(chunks, length);
   } catch (error) {
+    if (error instanceof OutputError) throw error;
     throw new OutputError(`Could not download provider image: ${error.message}`);
   }
-  if (!response.ok) {
-    throw new OutputError(
-      `Could not download provider image: HTTP ${response.status}`,
-    );
-  }
-  const length = Number(response.headers.get("content-length") || 0);
-  if (length > MAX_DOWNLOAD_BYTES) {
-    throw new OutputError("Provider image download exceeds 100MB.");
-  }
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length > MAX_DOWNLOAD_BYTES) {
-    throw new OutputError("Provider image download exceeds 100MB.");
-  }
-  return bytes;
 }
 
 async function writeOutputs(images, paths, force) {
@@ -215,7 +241,6 @@ async function writeOutputs(images, paths, force) {
   const written = [];
   for (let index = 0; index < paths.length; index += 1) {
     const path = paths[index];
-    await mkdir(dirname(path), { recursive: true });
     if (!force && (await exists(path))) {
       throw new OutputError(`Output already exists: ${path}`);
     }
@@ -224,8 +249,8 @@ async function writeOutputs(images, paths, force) {
       `.${basename(path)}.${randomUUID()}.tmp`,
     );
     try {
+      await mkdir(dirname(path), { recursive: true });
       await writeFile(temporary, images[index], { flag: "wx" });
-      if (force && (await exists(path))) await rm(path);
       await rename(temporary, path);
       written.push(path);
     } catch (error) {
@@ -448,15 +473,10 @@ export class ImageGenClient {
       if (value !== undefined) form.append(key, String(value));
     }
     for (const path of imagePaths) {
-      const bytes = await readFile(path);
-      form.append("image", new Blob([bytes]), basename(path));
+      await appendImage(form, "image", path);
     }
     if (maskPath) {
-      form.append(
-        "mask",
-        new Blob([await readFile(maskPath)]),
-        basename(maskPath),
-      );
+      await appendImage(form, "mask", maskPath);
     }
     const started = performance.now();
     const response = await requestJson(

@@ -72,7 +72,7 @@ def _field(item: Any, name: str) -> Any:
 
 def extract_response_data(response: Any) -> tuple[list[bytes], tuple[str, ...]]:
     data: Iterable[Any] | None = _field(response, "data")
-    if data is None:
+    if not isinstance(data, Iterable) or isinstance(data, (str, bytes, dict)):
         raise OutputError("Provider response did not contain a data list.")
 
     images: list[bytes] = []
@@ -85,7 +85,7 @@ def extract_response_data(response: Any) -> tuple[list[bytes], tuple[str, ...]]:
         if encoded:
             try:
                 images.append(base64.b64decode(encoded, validate=True))
-            except (binascii.Error, ValueError) as exc:
+            except (binascii.Error, TypeError, ValueError) as exc:
                 raise OutputError(f"Provider returned invalid base64 for image {index}.") from exc
             continue
         url = _field(item, "url")
@@ -114,6 +114,8 @@ def _download_image(url: str) -> bytes:
         raise OutputError(f"Could not download provider image: {exc}") from exc
     if len(payload) > MAX_DOWNLOAD_BYTES:
         raise OutputError("Provider image download exceeds 100MB.")
+    if not payload:
+        raise OutputError("Provider image download was empty.")
     return payload
 
 
@@ -129,7 +131,10 @@ def write_outputs(
     for path in paths:
         if path.exists() and not force:
             raise OutputError(f"Output already exists: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise OutputError(f"Could not create output directory {path.parent}: {exc}") from exc
 
     written: list[str] = []
     for payload, path in zip(image_bytes, paths, strict=True):
