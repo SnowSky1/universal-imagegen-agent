@@ -188,5 +188,10 @@ test("invalid provider data cannot overwrite an existing image", async (t) => {
   data = [{ b64_json: "bmV3" }];
   await client.generate(request);
   assert.equal(await readFile(out, "utf8"), "new");
-  await assert.rejects(client.generate({ ...request, out: join(out, "child.png") }), OutputError);
+  const calls = api.records.length;
+  await assert.rejects(client.generate({ ...request, out: join(out, "child.png") }), RequestError);
+  const empty = join(directory, "empty.png");
+  await writeFile(empty, "");
+  await assert.rejects(client.edit({ ...request, images: [empty] }), RequestError);
+  assert.equal(api.records.length, calls);
 });

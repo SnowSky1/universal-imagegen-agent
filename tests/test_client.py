@@ -77,6 +77,18 @@ def test_generate_refuses_overwrite(tmp_path: Path) -> None:
         client.generate(GenerateRequest(prompt="A mug", out=out), dry_run=True)
 
 
+def test_invalid_input_or_destination_never_reaches_provider(tmp_path: Path) -> None:
+    source = tmp_path / "empty.png"
+    source.touch()
+    provider = FakeProvider()
+    client = ImageGenClient(settings(tmp_path), provider=provider)
+    with pytest.raises(RequestError, match="empty"):
+        client.edit(EditRequest(prompt="A mug", images=(source,)))
+    with pytest.raises(RequestError, match="not a directory"):
+        client.generate(GenerateRequest(prompt="A mug", out=source / "child.png", force=True))
+    assert provider.payloads == []
+
+
 def test_edit_validates_inputs_and_writes_output(tmp_path: Path) -> None:
     source = tmp_path / "source.png"
     source.write_bytes(b"source")

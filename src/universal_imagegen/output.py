@@ -59,7 +59,16 @@ def plan_output_paths(
     duplicates = {path for path in paths if paths.count(path) > 1}
     if duplicates:
         raise RequestError("Output paths must be unique.")
+    # Walk up missing parents without creating anything during a dry-run.
+    directory = base.parent
+    while not directory.exists() and directory != directory.parent:
+        directory = directory.parent
+    if not directory.is_dir():
+        raise RequestError(f"Output parent is not a directory: {directory}")
     existing = [path for path in paths if path.exists()]
+    for path in existing:
+        if not path.is_file():
+            raise RequestError(f"Output path is not a file: {path}")
     if existing and not force:
         joined = ", ".join(str(path) for path in existing)
         raise RequestError(f"Output already exists: {joined} (use --force to overwrite)")

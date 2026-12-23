@@ -24,6 +24,8 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setenv("IMAGEGEN_BASE_URL", "https://example.invalid/v1")
     monkeypatch.setenv("IMAGEGEN_MODEL", "cli-test")
     (tmp_path / "input.png").write_bytes(b"dry-run fixture")
+    (tmp_path / "empty.png").touch()
+    (tmp_path / "folder.png").mkdir()
     (tmp_path / "invalid.txt").write_bytes(b"\xff\xff")
     (tmp_path / "prompt.txt").write_text("白瓷杯", encoding="utf-8-sig")
     (tmp_path / "jobs.jsonl").write_text(

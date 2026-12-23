@@ -17,6 +17,8 @@ async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), "imagegen-cli-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, "input.png"), "dry-run fixture");
+  await writeFile(join(directory, "empty.png"), "");
+  await mkdir(join(directory, "folder.png"));
   await writeFile(join(directory, "invalid.txt"), Buffer.from([0xff, 0xff]));
   await writeFile(join(directory, "prompt.txt"), "\uFEFF白瓷杯");
   await writeFile(join(directory, "jobs.jsonl"), '\uFEFF{"prompt":"白瓷杯","out":"mug.png"}\n');

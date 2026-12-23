@@ -1,4 +1,8 @@
 [
+  { "name": "empty edit image", "args": ["edit", "--image", "empty.png", "--prompt", "A mug"], "contains": "empty" },
+  { "name": "empty edit mask", "args": ["edit", "--image", "input.png", "--mask", "empty.png", "--prompt", "A mug"], "contains": "empty" },
+  { "name": "file blocks output parent", "args": ["generate", "A mug", "--out", "input.png/deep/mug.png"], "contains": "not a directory" },
+  { "name": "directory cannot be overwritten", "args": ["generate", "A mug", "--out", "folder.png", "--force"], "contains": "not a file" },
   { "name": "extra prompt words", "args": ["generate", "A", "mug"], "contains": "argument" },
   { "name": "edit with positional prompt", "args": ["edit", "Old", "--prompt", "New", "--image", "input.png"], "contains": "argument" },
   { "name": "generation with edit image", "args": ["generate", "A mug", "--image", "input.png"], "contains": "--image" },

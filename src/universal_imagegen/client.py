@@ -235,7 +235,10 @@ def _validate_input(raw: str | Path, label: str) -> Path:
     path = Path(raw).expanduser()
     if not path.exists() or not path.is_file():
         raise RequestError(f"{label} file not found: {path}")
-    if path.stat().st_size > MAX_INPUT_BYTES:
+    size = path.stat().st_size
+    if size == 0:
+        raise RequestError(f"{label} file is empty: {path}")
+    if size > MAX_INPUT_BYTES:
         raise RequestError(f"{label} exceeds the 50MB input limit: {path}")
     return path.resolve()
 

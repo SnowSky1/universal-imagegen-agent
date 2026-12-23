@@ -103,6 +103,15 @@ function validateCommon({
   }
 }
 
+async function outputInfo(path) {
+  try {
+    return await stat(path);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw new RequestError(`Cannot inspect output path: ${path}`);
+  }
+}
+
 async function planOutputPaths({
   out,
   outputDir,
@@ -127,16 +136,29 @@ async function planOutputPaths({
     count === 1
       ? [base]
       : Array.from({ length: count }, (_, index) => `${stem}-${index + 1}${suffix}`);
-  if (!force) {
-    const existing = [];
-    for (const path of paths) {
-      if (await exists(path)) existing.push(path);
+  // Missing directories can be created later, but a file in the way cannot.
+  let directory = dirname(base);
+  while (true) {
+    const info = await outputInfo(directory);
+    if (info?.isDirectory()) break;
+    const parent = dirname(directory);
+    if (info || parent === directory) {
+      throw new RequestError(`Output parent is not a directory: ${directory}`);
     }
-    if (existing.length) {
-      throw new RequestError(
-        `Output already exists: ${existing.join(", ")} (use --force to overwrite)`,
-      );
+    directory = parent;
+  }
+  const existing = [];
+  for (const path of paths) {
+    const info = await outputInfo(path);
+    if (info && !info.isFile()) {
+      throw new RequestError(`Output path is not a file: ${path}`);
     }
+    if (info && !force) existing.push(path);
+  }
+  if (existing.length) {
+    throw new RequestError(
+      `Output already exists: ${existing.join(", ")} (use --force to overwrite)`,
+    );
   }
   return paths;
 }
@@ -156,6 +178,7 @@ async function validateInput(raw, label) {
     throw new RequestError(`${label} file not found: ${path}`);
   }
   if (!info.isFile()) throw new RequestError(`${label} is not a file: ${path}`);
+  if (!info.size) throw new RequestError(`${label} file is empty: ${path}`);
   if (info.size > MAX_INPUT_BYTES) {
     throw new RequestError(`${label} exceeds the 50MB input limit: ${path}`);
   }
