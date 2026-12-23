@@ -9,11 +9,11 @@ Run commands in the intended working directory. Pass each flag, filename and quo
 ```bash
 imagegen-agent config --json
 imagegen-agent prompt "A blue cup on a wooden table" --style "soft window light" --json
-imagegen-agent generate "A blue cup on a wooden table" --out output/cup.png --dry-run --json
+imagegen-agent generate "A blue cup on a wooden table" --style "soft window light" --out output/cup.png --dry-run --json
 ```
 
 1. Check `configuration.provider`, `base_url`, `model` and `api_key_present`. Planning a request needs no credentials.
-2. Review the final prompt and `outputs`. Use `--prompt-file` for long UTF-8 prompts. For edits, repeat `--image` and describe each input's role.
+2. Review the final prompt and `outputs`. Pass the same prompt options to each command. `prompt` does not save state. Use `--prompt-file` for long UTF-8 prompts.
 3. Remove `--dry-run` only when you intend to send a live request. Previews cannot confirm model access, feature support or charges.
 4. Check the exit code, parse the complete JSON object and verify returned files before reporting success.
 
@@ -21,8 +21,8 @@ imagegen-agent generate "A blue cup on a wooden table" --out output/cup.png --dr
 | --- | --- |
 | `config` | Show resolved settings, header names and whether a credential is present. |
 | `prompt` | Build the prompt locally. |
-| `generate` | Request 1–10 variants. Use `--out` for a file or `--output-dir` for the default folder. |
-| `edit` | Send one or more images, a prompt and an optional mask. Each input must be nonempty and at most 50 MiB. |
+| `generate` | Request 1–10 variants from text. Use `--out` for a file or `--output-dir` for the default folder. |
+| `edit` | Provide one or more images, including style references, and an optional mask. Describe image roles with `--input-role` in the order of `--image`. Each input must be nonempty and at most 50 MiB. |
 | `batch` | Run up to 500 distinct generation jobs from JSONL. Requires `--out-dir`. |
 | `install-skill` | Install the bundled skill with Node.js. `--target` selects the parent directory. |
 

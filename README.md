@@ -86,22 +86,28 @@ IMAGEGEN_MODEL=gpt-image-2.5-sunburst
 
 ## 生成、编辑与批处理
 
-以下假设已安装 CLI。先检查当前配置和预览内容。
+以下假设已安装 CLI。`prompt` 只预览本次提示词，下一条命令不会继承参数。要让杯子保持柔和的窗光且没有标志，请在 `generate` 中传入相同的风格和约束。
 
 ```bash
 imagegen-agent config --json
 imagegen-agent prompt "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --json
-imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --dry-run --json
+imagegen-agent generate "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --out output/mug.png --dry-run --json
 ```
 
 接下来的两条命令会向配置的服务发送请求，可能产生费用。编辑时明确写出需要保留的主体、构图和细节。
 
 ```bash
-imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --json
+imagegen-agent generate "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --out output/mug.png --json
 imagegen-agent edit --image output/mug.png --prompt "Change only the background to warm cream" --constraints "Preserve the mug, handle, framing and edges" --out output/mug-edited.png --json
 ```
 
-多个参考图可重复指定 `--image`，局部编辑可加 `--mask`。文件默认不会被覆盖。提示词写法和输入图角色说明见 [SKILL.md](SKILL.md) 与[提示词示例](references/prompting.md)。
+**带参考图时用 `edit --image`**，即使只想借用风格来创作新图。`generate` 仅接收文本，npm 0.1.2 会忽略传给它的 `--image`。下面用刚才保存的杯子照片作为风格参考，预览一张新图的请求。
+
+```bash
+imagegen-agent edit --image output/mug.png --input-role "Image 1: use the lighting only" --prompt "A blue teapot on a linen cloth" --out output/teapot.png --dry-run --json
+```
+
+多张图片可按顺序重复指定 `--image` 和 `--input-role`，局部编辑可加 `--mask`。文件默认不会被覆盖。提示词写法见 [SKILL.md](SKILL.md) 与[提示词示例](references/prompting.md)。
 
 处理多个不同任务时，每行写一个 JSON 对象。把张数 `n`、格式 `output_format` 和质量 `quality` 写进每行任务，便于在 Node.js 和 Python 间切换。在源码目录试用 [examples/batch.jsonl](examples/batch.jsonl)。
 

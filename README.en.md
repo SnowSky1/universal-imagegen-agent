@@ -86,22 +86,28 @@ The CLI reads non-secret command options first, followed by environment variable
 
 ## Generate, edit and batch
 
-The next examples assume a global CLI. Inspect the settings and the proposed request first.
+The next examples assume a global CLI. Each invocation is independent. Repeat the style and constraints from `prompt` in `generate` so the request keeps the window light and excludes logos.
 
 ```bash
 imagegen-agent config --json
 imagegen-agent prompt "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --json
-imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --dry-run --json
+imagegen-agent generate "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --out output/mug.png --dry-run --json
 ```
 
 The following two commands send requests to the configured provider and may incur charges.
 
 ```bash
-imagegen-agent generate "A ceramic mug on a stone table" --out output/mug.png --json
+imagegen-agent generate "A ceramic mug on a stone table" --style "soft window light" --constraints "no logos" --out output/mug.png --json
 imagegen-agent edit --image output/mug.png --prompt "Change only the background to warm cream" --constraints "Preserve the mug, handle, framing and edges" --out output/mug-edited.png --json
 ```
 
-For multi-image edits, repeat `--image` in order and explain each image's role. Use `--mask` to guide a local change. See [SKILL.md](SKILL.md) and the [prompting notes](references/prompting.md) for examples.
+**Use `edit --image` for any reference image**, even when you want a new subject in the same style. The `generate` command accepts text only. In npm 0.1.2 it silently ignores `--image`. Preview a request that uses the mug photo above just for its lighting.
+
+```bash
+imagegen-agent edit --image output/mug.png --input-role "Image 1: use the lighting only" --prompt "A blue teapot on a linen cloth" --out output/teapot.png --dry-run --json
+```
+
+For multiple images, repeat `--image` and `--input-role` in the same order. Use `--mask` to guide a local change. See [SKILL.md](SKILL.md) and the [prompting notes](references/prompting.md) for examples.
 
 For distinct prompts, use one job per line in JSONL. Try the [three example jobs](examples/batch.jsonl) from a checkout.
 

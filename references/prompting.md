@@ -32,7 +32,9 @@ models to inspect than one long paragraph.
 - Repeat identity, geometry, framing, layout, text, and background invariants
   on every iteration.
 - Label each input by index and role.
-- Treat a style reference as generation unless the user asks to modify it.
+- For a new subject with a style reference, send the file via `edit --image`
+  and limit its influence with a role such as `--input-role "Image 1: use the lighting only"`.
+  Use `generate` for text-only requests.
 
 ## Exact text
 

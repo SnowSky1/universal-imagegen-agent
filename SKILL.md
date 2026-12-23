@@ -58,19 +58,16 @@ write files. Keep user changes before replacing an existing installation.
 
 ## Intent decision
 
-Classify the request independently along two axes:
+Choose the CLI command by the inputs it needs.
 
-1. Intent:
-   - `generate`: create a new image; reference images guide style,
-     composition, mood, or subject.
-   - `edit`: preserve an existing image while changing specified parts.
-2. Execution:
-   - one asset;
-   - multiple variants of one prompt (`--n`);
-   - many distinct jobs (`batch` with one JSONL record per asset).
+- Use `generate` for a text-only request. For several variants use `--n`.
+- Use `edit --image` whenever a file must reach the model. This includes a
+  style reference for a new subject. Repeat `--image` and `--input-role` in
+  matching order, describing what to borrow and what to preserve.
+- Use `batch` for distinct text-only requests, one JSONL record per job.
 
-Assume `generate` unless the user explicitly asks to modify an existing image.
-For edits, label each input image by index and role in the prompt.
+Each command starts fresh. Repeat all prompt options in the preview and
+live requests. The `prompt` subcommand only prints a local preview.
 
 ## Workflow
 
