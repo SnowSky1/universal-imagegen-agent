@@ -74,6 +74,35 @@ test("skill installation reports its destination and restart instructions", asyn
   assert.doesNotMatch(result.stdout, /undefined/u);
 });
 
+test("skill names select a single directory and keep Unicode names", async (t) => {
+  const directory = await workspace(t);
+  const args = ["install-skill", "--target", "skills", "--dry-run", "--json"];
+  for (const name of ["", "two/parts", "two\\parts", "trailing.", " "]) {
+    const result = run(directory, ...args, `--name=${name}`);
+    assert.equal(result.status, 2, result.stdout);
+    assert.match(JSON.parse(result.stdout).error, /single directory name/u);
+  }
+  const result = run(directory, ...args, "--name", "图片工具");
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).destination, join(directory, "skills", "图片工具"));
+  await assert.rejects(access(join(directory, "skills")), { code: "ENOENT" });
+});
+
+test("forced skill updates replace only the chosen directory and leave no staging files", async (t) => {
+  const directory = await workspace(t);
+  const root = join(directory, "skills");
+  await mkdir(join(root, "other"), { recursive: true });
+  await mkdir(join(root, "demo"));
+  await writeFile(join(root, "demo", "SKILL.md"), "old version");
+  await writeFile(join(root, "other", "SKILL.md"), "unchanged");
+  const result = run(directory, "install-skill", "--target", root, "--name", "demo", "--force", "--json");
+  assert.equal(result.status, 0, result.stdout || result.stderr);
+  assert.deepEqual((await readdir(root)).sort(), ["demo", "other"]);
+  assert.equal(await readFile(join(root, "other", "SKILL.md"), "utf8"), "unchanged");
+  assert.match(await readFile(join(root, "demo", "SKILL.md"), "utf8"), /universal-imagegen/u);
+  await access(join(root, "demo", ".installation.json"));
+});
+
 test("skill dry-run never creates a missing parent or replaces an existing skill", async (t) => {
   const directory = await workspace(t);
   const parent = join(directory, "missing");
