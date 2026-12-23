@@ -65,5 +65,17 @@ jobs:
       - name: Verify generate and edit walkthrough
         run: node examples/verify-workflow.mjs
 
-      - name: Verify package contents
-        run: npm pack --dry-run
+      - name: Verify batch planning without a provider
+        run: node examples/verify-batch.mjs
+
+      - name: Check packed command-line entry points in an empty directory
+        shell: bash
+        run: |
+          archive=$(npm pack --silent)
+          sample=$(mktemp -d)
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$sample" "$PWD/$archive"
+          cd "$sample"
+          ./node_modules/.bin/imagegen-agent --version
+          ./node_modules/.bin/universal-imagegen-agent generate "A blue cup" --dry-run --json
+          ./node_modules/.bin/imagegen-agent install-skill --target skills --dry-run --json
+          test ! -e skills
